@@ -1,0 +1,134 @@
+import { type ChordId, type Degree, CHORDS, chordText } from './theory'
+
+export type Mode = 'note' | 'chord' | 'prog'
+export type Item = string // 単音は '1'〜'7'、コードは ChordId
+
+export interface Level {
+  pool: Item[]
+  title: string
+  seventh?: boolean
+  /** 単音を上下のオクターブにも散らす */
+  wide?: boolean
+}
+
+export const MODE_LABEL: Record<Mode, string> = { note: '単音', chord: 'コード', prog: '進行' }
+
+const SIX: ChordId[] = ['1', '2m', '3m', '4', '5', '6m']
+
+export const LEVELS: Record<Mode, Level[]> = {
+  note: [
+    { pool: ['1', '3', '5'], title: '骨組みの3音' },
+    { pool: ['1', '2', '3', '4', '5'], title: '下から5つ' },
+    { pool: ['1', '2', '3', '4', '5', '6', '7'], title: '7つ全部' },
+    { pool: ['1', '2', '3', '4', '5', '6', '7'], title: '高さもバラバラ', wide: true },
+  ],
+  chord: [
+    { pool: ['1', '4', '5'], title: '3つの基本' },
+    { pool: ['1', '4', '5', '6m'], title: '6mが加わる' },
+    { pool: SIX, title: '主要6コード' },
+    { pool: [...SIX, '7dim'], title: '7つ全部' },
+    { pool: SIX, title: '7thの響き', seventh: true },
+    { pool: [...SIX, '2', '3', '4m', '5m'], title: '借りてきたコード入り' },
+  ],
+  prog: [
+    { pool: ['1', '4', '5', '6m'], title: '4つで組む' },
+    { pool: SIX, title: '主要6コード' },
+    { pool: SIX, title: '7thの響き', seventh: true },
+    { pool: [...SIX, '2', '3', '4m', '5m'], title: '借りてきたコード入り' },
+  ],
+}
+
+export const itemText = (mode: Mode, item: Item, seventh = false) =>
+  mode === 'note' ? item : chordText(item as ChordId, seventh)
+
+export const itemDegree = (mode: Mode, item: Item): Degree =>
+  mode === 'note' ? (Number(item) as Degree) : CHORDS[item as ChordId].degree
+
+export interface Progression {
+  name: string
+  chords: ChordId[]
+  note: string
+  /** 7th をつけると雰囲気が出るもの */
+  seventh?: boolean
+}
+
+export const PROGRESSIONS: Progression[] = [
+  { name: '王道進行', chords: ['4', '5', '3m', '6m'], note: '1に帰りそうで帰らず、6mに落ちる。J-POPの切なさの定番。' },
+  { name: '小室進行', chords: ['6m', '4', '5', '1'], note: '6mの暗さから始まって、1の明るさに抜ける。' },
+  { name: 'ポップパンク進行', chords: ['1', '5', '6m', '4'], note: '洋楽ヒットの定番。どこから始めても回り続ける。' },
+  { name: '6415進行', chords: ['6m', '4', '1', '5'], note: '1564を途中から始めた形。同じ4つでも暗く聴こえる。' },
+  { name: '循環コード', chords: ['1', '6m', '2m', '5'], note: '5から1へ戻って何周でもできる。セッションの基本。' },
+  { name: '50年代進行', chords: ['1', '6m', '4', '5'], note: '循環コードの2mを4に替えた形。オールディーズの響き。' },
+  { name: 'カノン進行（前半）', chords: ['1', '5', '6m', '3m'], note: 'このあと 4→1→4→5 と続く。ベースが階段状に下がる。' },
+  { name: 'カノン進行（後半）', chords: ['4', '1', '4', '5'], note: '前半とつなげて8コードで1周。' },
+  { name: '丸サ進行', chords: ['4', '3', '6m', '5m'], seventh: true, note: 'このあと1(7)を通って4へ戻る。3と5mが借りてきたコード。' },
+  { name: 'サブドミナントマイナー', chords: ['4', '4m', '3m', '6m'], note: '4が4mに曇る瞬間が聴きどころ。' },
+  { name: 'アンダルシア進行', chords: ['6m', '5', '4', '3'], note: 'スペイン風。最後の3は、6mへ強く戻りたがる。' },
+]
+
+export const findProgression = (chords: Item[]) =>
+  PROGRESSIONS.find((p) => p.chords.join() === chords.join())
+
+// ---- 出題 ----
+
+export interface Attempt {
+  /** 時刻 (ms) */
+  t: number
+  mode: Mode
+  level: number
+  /** 正解 */
+  a: Item
+  /** 自分の答え */
+  g: Item
+}
+
+type Rand = () => number
+
+const isSameEar = (mode: Mode, other: Mode) => (mode === 'note') === (other === 'note')
+
+/** 直近の正答率が低いものほど重くする。未出題のものは中くらい */
+export function weightOf(item: Item, mode: Mode, attempts: Attempt[]): number {
+  let n = 0
+  let ok = 0
+  for (let i = attempts.length - 1; i >= 0 && n < 20; i--) {
+    const x = attempts[i]
+    if (x.a !== item || !isSameEar(mode, x.mode)) continue
+    n++
+    if (x.g === x.a) ok++
+  }
+  const accuracy = (ok + 1) / (n + 2)
+  return 0.35 + (1 - accuracy) * 2
+}
+
+function pick<T>(items: T[], weights: number[], rand: Rand): T {
+  let r = rand() * weights.reduce((a, b) => a + b, 0)
+  for (let i = 0; i < items.length; i++) {
+    r -= weights[i]
+    if (r < 0) return items[i]
+  }
+  return items[items.length - 1]
+}
+
+/** 同じ答えが3回続くと推測できてしまうので、直前2回と同じものは避ける */
+export function nextItem(mode: Mode, level: Level, attempts: Attempt[], recent: Item[], rand: Rand = Math.random): Item {
+  const last = recent.slice(-2)
+  const banned = last.length === 2 && last[0] === last[1] ? last[0] : null
+  const pool = level.pool.filter((i) => i !== banned)
+  return pick(pool, pool.map((i) => weightOf(i, mode, attempts)), rand)
+}
+
+export function nextProgression(level: Level, attempts: Attempt[], previous: Item[] | null, rand: Rand = Math.random): Item[] {
+  const same = (a: Item[]) => previous !== null && a.join() === previous.join()
+  const known = PROGRESSIONS.map((p) => p.chords as Item[]).filter(
+    (c) => c.every((x) => level.pool.includes(x)) && !same(c),
+  )
+  if (known.length > 0 && rand() < 0.5) return known[Math.floor(rand() * known.length)]
+  for (;;) {
+    const out: Item[] = []
+    while (out.length < 4) {
+      const pool = level.pool.filter((i) => i !== out[out.length - 1])
+      out.push(pick(pool, pool.map((i) => weightOf(i, 'prog', attempts)), rand))
+    }
+    if (!same(out)) return out
+  }
+}
