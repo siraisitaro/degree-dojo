@@ -44,6 +44,15 @@ export const CADENCE: ChordId[] = ['1', '4', '5', '1']
 export const cadenceVoicings = (key: number) => voiceAll(key, CADENCE)
 export const cadencePhrase = (key: number, beat: number) => chordPhrase(cadenceVoicings(key), beat * 0.5)
 
+/** 同じキーが続くときの短い基準音。1のコードだけ */
+export const homePhrase = (key: number, beat: number) => chordPhrase(cadenceVoicings(key).slice(-1), beat * 0.5)
+
+/** コードの土台だけ。小さいスピーカーでも聴こえるよう1オクターブ上を重ねる */
+export function bassPhrase(key: number, ids: ChordId[], beat: number): Phrase {
+  const p = chordPhrase(voiceAll(key, ids).map((v) => ({ ...v, upper: [] })), beat)
+  return { ...p, notes: p.notes.flatMap((n) => [n, { ...n, midi: n.midi + 12, gain: 0.26 }]) }
+}
+
 /** 問題のコード。カデンツの最後の「1」から自然につながる形で鳴らす */
 export function questionPhrase(key: number, ids: ChordId[], seventh: boolean, beat: number): Phrase {
   const cad = cadenceVoicings(key)

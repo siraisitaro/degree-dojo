@@ -19,7 +19,8 @@ const server = createServer((req, res) => {
   res.writeHead(200, { 'content-type': TYPES[extname(f)] ?? 'application/octet-stream' }).end(readFileSync(f))
 })
 await new Promise((r) => server.listen(0, r))
-const root = `http://localhost:${server.address().port}${BASE}`
+// ROOT=https://... を渡すと公開版をテストする
+const root = process.env.ROOT ?? `http://localhost:${server.address().port}${BASE}`
 
 const browser = await chromium.launch({ args: ['--autoplay-policy=user-gesture-required'] })
 
@@ -43,13 +44,13 @@ async function open(path = '/', { scheme = 'light', width = 360, height = 740, s
   return { page, context, errors }
 }
 const shot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` })
-const settings = (o) => ({ attempts: [], settings: { tempo: 'fast', keyMode: 'every', ...o } })
+const settings = (o) => ({ attempts: [], settings: { tempo: 'fast', keyMode: 'every', autoNext: false, ...o } })
 
 const DEG = { 0: 1, 2: 2, 4: 3, 5: 4, 7: 5, 9: 6, 11: 7 }
 const mod = (n) => ((n % 12) + 12) % 12
 
 /** 鳴った音 → 答え */
-function listen(log, mode) {
+function listen(log, mode, cue = 4, knownKey) {
   const groups = []
   for (const { f, t } of log) {
     const midi = Math.round(69 + 12 * Math.log2(f / 440))
@@ -58,8 +59,8 @@ function listen(log, mode) {
     else groups.push({ t, notes: [midi] })
   }
   groups.sort((a, b) => a.t - b.t)
-  const key = Math.min(...groups[0].notes)
-  const answers = groups.slice(4).map(({ notes }) => {
+  const key = knownKey ?? Math.min(...groups[0].notes)
+  const answers = groups.slice(cue).map(({ notes }) => {
     const bass = Math.min(...notes)
     const degree = DEG[mod(bass - key)]
     if (mode === 'note') return `${degree}`
@@ -95,6 +96,10 @@ async function round(mode, level, { wrongFirst = false, height } = {}) {
     else assert.match(verdict, /○/, `${mode} Lv${level + 1} 問${n}: ${answers} → ${verdict}`)
     const box = await page.getByRole('button', { name: n === 10 ? '結果を見る' : '次の問題' }).boundingBox()
     assert.ok(box.y + box.height <= page.viewportSize().height, '次へ進むボタンが画面の外')
+    if (mode !== 'prog') {
+      const pad = await page.getByRole('button', { name: /^1(△7)?(（.*）)?$/ }).boundingBox()
+      assert.ok(pad.y + pad.height <= box.y, '段がボタンに隠れている')
+    }
     if (n <= 2) await shot(page, `${mode}-${wrong ? 'wrong' : 'right'}`)
     await page.evaluate(() => (window.__log.length = 0))
     await page.getByRole('button', { name: n === 10 ? '結果を見る' : '次の問題' }).click()
@@ -110,6 +115,68 @@ async function round(mode, level, { wrongFirst = false, height } = {}) {
   assert.deepEqual(errors, [])
   await context.close()
   return `${mode} Lv.${level + 1}: 10問、鳴った音と正解が一致`
+}
+
+/** おまかせ → 正解で自動的に進む → 同じキーでは短い基準 → 間違えたら止まって聴き比べ */
+async function flow() {
+  const { page, context, errors } = await open('/', { storage: settings({ keyMode: 'session', autoNext: true }) })
+  const log = () => page.evaluate(() => window.__log.splice(0))
+  await page.getByRole('link', { name: /おまかせで10問/ }).click()
+  await page.waitForFunction(() => window.__log.length >= 20)
+  const first = listen(await log(), 'chord')
+  await page.getByRole('button', { name: first.answers[0], exact: true }).click()
+
+  // 触らなくても2問目へ。基準は1のコードだけ
+  await page.getByLabel('10問中 2問目').waitFor()
+  await page.waitForFunction(() => window.__log.length >= 8)
+  const second = listen(await log(), 'chord', 1)
+  assert.equal(second.key, first.key)
+  assert.equal(second.answers.length, 1)
+  const [a] = second.answers
+
+  // 低音だけ = 答えの根音とそのオクターブ上
+  await page.getByRole('button', { name: '低音だけ' }).click()
+  await page.waitForFunction(() => window.__log.length >= 2)
+  const bass = (await log()).map(({ f }) => mod(Math.round(69 + 12 * Math.log2(f / 440)) - first.key))
+  assert.deepEqual(bass.map((s) => `${DEG[s]}`), [a[0], a[0]])
+
+  // 間違えたら自動では進まない
+  const wrong = a === '1' ? '4' : '1'
+  await page.getByRole('button', { name: wrong, exact: true }).click()
+  await page.waitForTimeout(1800)
+  assert.ok(await page.getByLabel('10問中 2問目').isVisible(), '間違えたのに進んだ')
+  await log()
+  await page.getByRole('button', { name: '聴き比べる' }).click()
+  await page.getByText(`♪ 自分の答え ${wrong}`).waitFor()
+  await shot(page, 'flow-compare')
+  await page.getByText(`♪ 正解 ${a}`).waitFor()
+  assert.deepEqual(listen(await log(), 'chord', 0, first.key).answers, [wrong, a])
+  await page.getByText('番号を押すと').waitFor()
+  await page.getByRole('button', { name: '5', exact: true }).or(page.getByRole('button', { name: /^5（/ })).click()
+  await page.waitForFunction(() => window.__log.length >= 4)
+  assert.deepEqual(listen(await log(), 'chord', 0, first.key).answers, ['5'])
+
+  // 正解しても、聴き直したら自動では進まない
+  await page.getByRole('button', { name: '次の問題' }).click()
+  await page.waitForFunction(() => window.__log.length >= 8)
+  const third = listen(await log(), 'chord', 1)
+  await page.getByRole('button', { name: third.answers[0], exact: true }).click()
+  await page.getByRole('button', { name: 'もう一度' }).click()
+  await page.waitForTimeout(1800)
+  assert.ok(await page.getByLabel('10問中 3問目').isVisible(), '聴き直したのに進んだ')
+
+  // 自動で進む前に抜けても、裏で鳴り出さない
+  await page.getByRole('button', { name: '次の問題' }).click()
+  await page.waitForFunction(() => window.__log.length >= 12)
+  const fourth = listen((await log()).slice(4), 'chord', 1)
+  await page.getByRole('button', { name: fourth.answers[0], exact: true }).click()
+  await page.getByRole('link', { name: 'やめる' }).click()
+  await page.getByRole('heading', { name: 'ディグリー道場' }).waitFor()
+  await page.waitForTimeout(1600)
+  assert.equal((await log()).length, 0, '抜けたのに鳴った')
+  assert.deepEqual(errors, [])
+  await context.close()
+  return 'おまかせ・自動送り・短い基準・低音だけ・聴き比べ'
 }
 
 async function pages() {
@@ -166,6 +233,7 @@ const jobs = [
   () => round('chord', 4),
   () => round('chord', 5, { wrongFirst: true, height: 620 }),
   () => round('prog', 3, { wrongFirst: true, height: 620 }),
+  flow,
   pages,
   directAndOffline,
 ]

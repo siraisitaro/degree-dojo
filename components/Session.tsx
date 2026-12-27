@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BEAT, cadencePhrase, notePhrase, questionPhrase, resolvePhrase } from '@/lib/audio'
+import { BEAT, bassPhrase, cadencePhrase, homePhrase, notePhrase, questionPhrase, resolvePhrase } from '@/lib/audio'
 import {
   type Attempt, type Item, type Mode,
   LEVELS, MODE_LABEL, findProgression, itemDegree, itemText, nextItem, nextProgression,
@@ -15,6 +15,9 @@ import { FN_FILL, fnOf } from './colors'
 import { usePhrase } from './usePhrase'
 
 const ROUND = 10
+
+/** 問題の前に鳴らす基準。同じキーが続くときは short で待ち時間を減らす */
+type Cue = 'full' | 'short' | 'none'
 
 interface Question {
   key: number
@@ -48,9 +51,11 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
   )
 
   const ask = useCallback(
-    (question: Question, withKey: boolean) => {
+    (question: Question, cue: Cue) => {
       const body = { tag: 'q', phrase: itemsPhrase(question, question.items) }
-      void run(withKey ? [{ tag: 'key', phrase: cadencePhrase(question.key, beat()) }, body] : [body])
+      if (cue === 'full') void run([{ tag: 'key', phrase: cadencePhrase(question.key, beat()) }, body])
+      else if (cue === 'short') void run([{ tag: 'base', phrase: homePhrase(question.key, beat()) }, body])
+      else void run([body])
     },
     [itemsPhrase, run],
   )
@@ -72,7 +77,7 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
       setQ(question)
       setGiven([])
       setChecked(false)
-      ask(question, true)
+      ask(question, prev?.key === key ? 'short' : 'full')
     },
     [ask, lv, mode],
   )
@@ -95,12 +100,41 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
     begin()
   }, [begin])
 
+  const advance = () => {
+    if (results.length >= ROUND) {
+      halt()
+      setFinished(true)
+    } else next(q)
+  }
+
+  // 正解したら自動で次へ。聴き直しなど何か操作したら、じっくり聴きたい合図とみなして止める
+  const [auto, setAuto] = useState(false)
+  const advanceRef = useRef(advance)
+  useEffect(() => {
+    advanceRef.current = advance
+  })
+  useEffect(() => {
+    if (!auto) return
+    const wait = mode === 'prog' ? 2600 : mode === 'chord' ? 1300 : 2400
+    const id = setTimeout(() => {
+      setAuto(false)
+      if (!document.hidden) advanceRef.current()
+    }, wait)
+    return () => clearTimeout(id)
+  }, [auto, mode])
+
+  const hear = (fn: () => void) => () => {
+    setAuto(false)
+    fn()
+  }
+
   const check = (answer: Item[]) => {
     if (!q) return
     const now = Date.now()
     attempts.current = addAttempts(q.items.map((a, i) => ({ t: now, mode, level, a, g: answer[i] })))
     setResults((r) => [...r, { q, given: answer }])
     setChecked(true)
+    setAuto(settings.current.autoNext && q.items.every((a, i) => a === answer[i]))
     if (mode === 'note') {
       void run([{ tag: 'home', phrase: resolvePhrase(q.key, Number(q.items[0]) as Degree, q.octave, beat()) }])
     } else {
@@ -109,17 +143,17 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
   }
 
   const tap = (item: Item) => {
-    if (!q || checked || given.length >= size) return
+    if (!q) return
+    // 答えたあとは、同じキーで好きな番号を鳴らして確かめられる
+    if (checked) {
+      setAuto(false)
+      void run([{ tag: 'try', phrase: itemsPhrase(q, [item]) }])
+      return
+    }
+    if (given.length >= size) return
     const answer = [...given, item]
     setGiven(answer)
     if (size === 1) check(answer)
-  }
-
-  const advance = () => {
-    if (results.length >= ROUND) {
-      halt()
-      setFinished(true)
-    } else next(q)
   }
 
   if (!q) {
@@ -140,7 +174,7 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
 
   if (finished) return <Result mode={mode} level={level} results={results} onAgain={begin} />
 
-  const listeningKey = step?.tag === 'key'
+  const listeningKey = step?.tag === 'key' || step?.tag === 'base'
   const right = checked && q.items.every((a, i) => a === given[i])
   const count = checked ? results.length : results.length + 1
   const label = (item: Item) => itemText(mode, item, seventh)
@@ -167,9 +201,9 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
       <section className="flex flex-1 flex-col items-center justify-center gap-3 py-2 text-center" aria-live="polite">
         {listeningKey ? (
           <>
-            <p className="font-bold text-sub">キーを耳に入れる</p>
+            <p className="font-bold text-sub">{step.tag === 'key' ? 'キーを耳に入れる' : 'これが1'}</p>
             <p className="font-num text-5xl font-extrabold">
-              {['1', '4', '5', '1'].map((n, i) => (
+              {(step.tag === 'key' ? ['1', '4', '5', '1'] : ['1']).map((n, i) => (
                 <span key={i} className={`mx-2 ${i === step.index ? '' : 'opacity-20'}`}>
                   {n}
                 </span>
@@ -182,14 +216,14 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
             given={given}
             checked={checked}
             seventh={seventh}
-            playing={step?.tag === 'q' ? step.index : null}
+            playing={step?.tag === 'q' || step?.tag === 'mine' || step?.tag === 'bass' ? step.index : null}
             real={real}
-            onPlay={(i) => void run([{ tag: 'one', phrase: itemsPhrase(q, [q.items[i]]) }])}
+            onPlay={(i) => hear(() => void run([{ tag: 'one', phrase: itemsPhrase(q, [q.items[i]]) }]))()}
           />
         ) : checked ? (
           <>
-            <p className="text-lg font-bold">{right ? '○ 正解' : `× 答えは ${label(q.items[0])}`}</p>
-            <p className="text-7xl">
+            <p className="text-lg font-bold">{right ? `○ 正解 ${label(q.items[0])}` : `× 答えは ${label(q.items[0])}`}</p>
+            <p className="text-7xl [@media(max-height:720px)]:hidden">
               <Num mode={mode} item={q.items[0]} seventh={seventh} />
             </p>
             <p className="text-sub">
@@ -212,21 +246,33 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
         {checked && mode === 'chord' && !right && <Tip a={q.items[0]} g={given[0]} />}
       </section>
 
-      <div className="mb-3 grid grid-cols-2 gap-2">
-        {checked ? (
-          <>
-            <Sub onClick={() => ask(q, false)}>{right ? 'もう一度聴く' : '正解を聴く'}</Sub>
-            {right ? (
-              <Sub onClick={() => ask(q, true)}>キーから聴く</Sub>
-            ) : (
-              <Sub onClick={() => void run([{ tag: 'mine', phrase: itemsPhrase(q, given) }])}>自分の答えを聴く</Sub>
-            )}
-          </>
+      <p className="mb-2 h-5 text-center text-sm font-bold">
+        {checked && step?.tag === 'mine' && `♪ 自分の答え ${given.map(label).join(' ')}`}
+        {checked && !right && step?.tag === 'q' && `♪ 正解 ${q.items.map(label).join(' ')}`}
+        {checked && !step && !right && mode !== 'prog' && (
+          <span className="font-normal text-sub">番号を押すと、このキーで鳴ります</span>
+        )}
+      </p>
+      <div className={`mb-3 grid gap-2 ${mode === 'note' ? 'grid-cols-2' : 'grid-cols-3'}`}>
+        {checked && !right ? (
+          <Sub
+            onClick={() =>
+              void run([
+                { tag: 'mine', phrase: itemsPhrase(q, given) },
+                { tag: 'q', phrase: itemsPhrase(q, q.items) },
+              ])
+            }
+          >
+            聴き比べる
+          </Sub>
         ) : (
-          <>
-            <Sub onClick={() => ask(q, true)}>キーから聴く</Sub>
-            <Sub onClick={() => ask(q, false)}>問題だけ聴く</Sub>
-          </>
+          <Sub onClick={hear(() => ask(q, 'full'))}>キーから</Sub>
+        )}
+        <Sub onClick={hear(() => ask(q, 'none'))}>{checked && !right ? '正解だけ' : 'もう一度'}</Sub>
+        {mode !== 'note' && (
+          <Sub onClick={hear(() => void run([{ tag: 'bass', phrase: bassPhrase(q.key, q.items as ChordId[], beat()) }]))}>
+            低音だけ
+          </Sub>
         )}
       </div>
 
@@ -236,14 +282,14 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
           pool={lv.pool}
           seventh={seventh}
           marks={marks}
-          disabled={checked || listeningKey || given.length >= size}
+          disabled={listeningKey || (!checked && given.length >= size)}
           onTap={tap}
         />
       )}
 
       <div className="sticky bottom-0 mt-2 flex h-[4.5rem] gap-2 bg-ground py-2">
         {checked ? (
-          <Main onClick={advance}>{results.length >= ROUND ? '結果を見る' : '次の問題'}</Main>
+          <Main onClick={hear(advance)}>{results.length >= ROUND ? '結果を見る' : '次の問題'}</Main>
         ) : mode === 'prog' ? (
           <>
             <button
@@ -279,11 +325,11 @@ function Tip({ a, g }: { a: Item; g: Item }) {
   const common = commonTones(a as ChordId, g as ChordId)
   const sameRoot = itemDegree('chord', a) === itemDegree('chord', g)
   return (
-    <p className="max-w-xs text-sm text-sub">
+    <p className="max-w-xs text-balance text-sm text-sub">
       {sameRoot
         ? `${itemText('chord', a)}と${itemText('chord', g)}は土台の音が同じ。明るいか暗いかだけが違う。`
         : common >= 2
-          ? `${itemText('chord', a)}と${itemText('chord', g)}は3音のうち2音が同じ。いちばん低い音を聴くと分かれる。`
+          ? `${itemText('chord', a)}と${itemText('chord', g)}は3音のうち2音が同じ。「低音だけ」で聴くと違いがわかる。`
           : `${itemText('chord', a)}と${itemText('chord', g)}を聴き比べて、低い音の位置の違いを確かめる。`}
     </p>
   )
