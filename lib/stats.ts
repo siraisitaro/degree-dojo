@@ -1,4 +1,4 @@
-import type { Attempt, Item, Mode } from './quiz'
+import { type Attempt, type Item, type Mode, LEVELS } from './quiz'
 
 export const dayKey = (t: number) => {
   const d = new Date(t)
@@ -40,4 +40,25 @@ export function confusions(attempts: Attempt[], ear: Ear, recent = 300) {
     count.set(k, c)
   }
   return [...count.values()].filter((c) => c.n >= 2).sort((p, q) => q.n - p.n)
+}
+
+/** 20回答以上で正答率8割なら卒業とみなす */
+export const isCleared = (attempts: Attempt[], mode: Mode, level: number) => {
+  const acc = levelAccuracy(attempts, mode, level)
+  return acc !== null && acc.n >= 20 && acc.rate >= 0.8
+}
+
+/** その種類で、まだ卒業していない最初のレベル */
+export function nextLevel(attempts: Attempt[], mode: Mode): number {
+  const i = LEVELS[mode].findIndex((_, lv) => !isCleared(attempts, mode, lv))
+  return i === -1 ? LEVELS[mode].length - 1 : i
+}
+
+/** おまかせ。今日いちばん手薄な種類を選ぶ。進行はコード Lv.2 を卒業してから混ぜる */
+export function recommend(attempts: Attempt[], now = Date.now()): { mode: Mode; level: number } {
+  const modes: Mode[] = isCleared(attempts, 'chord', 1) ? ['chord', 'note', 'prog'] : ['chord', 'note']
+  const today = attempts.filter((a) => dayKey(a.t) === dayKey(now))
+  const questions = (m: Mode) => today.filter((a) => a.mode === m).length / (m === 'prog' ? 4 : 1)
+  const mode = modes.reduce((best, m) => (questions(m) < questions(best) ? m : best))
+  return { mode, level: nextLevel(attempts, mode) }
 }

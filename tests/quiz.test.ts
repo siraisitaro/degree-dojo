@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type Attempt, LEVELS, PROGRESSIONS, nextItem, nextProgression, weightOf } from '../lib/quiz'
-import { confusions, itemAccuracy, lastDays, levelAccuracy } from '../lib/stats'
+import { confusions, isCleared, itemAccuracy, lastDays, levelAccuracy, recommend } from '../lib/stats'
 
 const at = (a: string, g: string, over: Partial<Attempt> = {}): Attempt => ({ t: 0, mode: 'chord', level: 0, a, g, ...over })
 const many = (n: number, x: Attempt) => Array.from({ length: n }, () => x)
@@ -57,5 +57,25 @@ describe('成績', () => {
     const now = new Date(2026, 0, 3, 9).getTime()
     const log = [at('1', '1', { t: new Date(2026, 0, 1, 23, 59).getTime() }), at('1', '1', { t: now })]
     expect(lastDays(log, 3, now).map((d) => d.count)).toEqual([1, 0, 1])
+  })
+})
+
+describe('おまかせ', () => {
+  const now = new Date(2026, 0, 3, 9).getTime()
+  const clear = (mode: Attempt['mode'], level: number, t = 0) => many(20, at('1', '1', { mode, level, t }))
+  it('はじめてはコード Lv.1、コードをやった日は単音へ回る', () => {
+    expect(recommend([], now)).toEqual({ mode: 'chord', level: 0 })
+    expect(recommend(many(10, at('1', '1', { t: now })), now)).toEqual({ mode: 'note', level: 0 })
+  })
+  it('卒業は20回答以上かつ8割以上', () => {
+    expect(isCleared(many(19, at('1', '1')), 'chord', 0)).toBe(false)
+    expect(isCleared([...many(16, at('1', '1')), ...many(4, at('1', '4'))], 'chord', 0)).toBe(true)
+    expect(isCleared([...many(15, at('1', '1')), ...many(5, at('1', '4'))], 'chord', 0)).toBe(false)
+  })
+  it('卒業したら次のレベルへ。進行はコード Lv.2 のあとから出る', () => {
+    expect(recommend(clear('chord', 0), now)).toEqual({ mode: 'chord', level: 1 })
+    const today = [...many(10, at('1', '4', { t: now, level: 2 })), ...many(10, at('1', '4', { t: now, mode: 'note' }))]
+    expect(recommend(today, now).mode).not.toBe('prog')
+    expect(recommend([...clear('chord', 0), ...clear('chord', 1), ...today], now)).toEqual({ mode: 'prog', level: 0 })
   })
 })

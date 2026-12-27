@@ -9,6 +9,8 @@ export type Tempo = 'slow' | 'normal' | 'fast'
 export interface Settings {
   keyMode: KeyMode
   tempo: Tempo
+  /** 正解したら自動で次の問題へ進む */
+  autoNext: boolean
   lastMode: Mode
   lastLevel: Record<Mode, number>
 }
@@ -21,6 +23,7 @@ export interface Store {
 export const DEFAULT_SETTINGS: Settings = {
   keyMode: 'session',
   tempo: 'normal',
+  autoNext: true,
   lastMode: 'chord',
   lastLevel: { note: 0, chord: 0, prog: 0 },
 }

@@ -27,7 +27,7 @@ export default function Stairs({ mode, pool, seventh, marks = {}, active, disabl
   const look = (item: string) => {
     const faded = dim && !marks[item]
     const lit = active === item || marks[item]
-    return `${FN_FILL[fnOf(mode, item)]} ${faded ? 'opacity-30' : ''} ${
+    return `${FN_FILL[fnOf(mode, item)]} ${faded ? 'opacity-50' : ''} ${
       lit ? 'ring-4 ring-ink' : ''
     } transition-[opacity,transform] duration-100 active:translate-y-0.5`
   }

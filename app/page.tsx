@@ -7,7 +7,7 @@ import Num from '@/components/Num'
 import Segmented from '@/components/Segmented'
 import { FN_FILL, fnOf } from '@/components/colors'
 import { type Mode, LEVELS, MODE_LABEL } from '@/lib/quiz'
-import { lastDays, levelAccuracy } from '@/lib/stats'
+import { isCleared, lastDays, levelAccuracy, recommend } from '@/lib/stats'
 import { type Settings, type Store, DEFAULT_SETTINGS, load, updateSettings } from '@/lib/storage'
 
 const HINT: Record<Mode, string> = {
@@ -25,6 +25,7 @@ export default function Home() {
   const set = (patch: Partial<Settings>) => setStore({ attempts, settings: updateSettings(patch) })
   const today = lastDays(attempts, 1)[0].count
   const last = Math.min(settings.lastLevel[mode], LEVELS[mode].length - 1)
+  const rec = recommend(attempts)
 
   return (
     <main className="px-4 pb-28 pt-6">
@@ -33,6 +34,17 @@ export default function Home() {
         <p className="text-sm text-sub">{today > 0 ? `今日 ${today}問` : '今日はまだ0問'}</p>
       </header>
 
+      <Link
+        href={`/play/?mode=${rec.mode}&level=${rec.level}`}
+        className="mb-7 block rounded-lg bg-ink px-4 py-4 text-card"
+      >
+        <span className="block text-lg font-bold">おまかせで10問</span>
+        <span className="text-sm opacity-80">
+          {MODE_LABEL[rec.mode]} Lv.{rec.level + 1} {LEVELS[rec.mode][rec.level].title}
+        </span>
+      </Link>
+
+      <h2 className="mb-2 text-sm font-bold">自分で選ぶ</h2>
       <Segmented
         label="練習の種類"
         value={mode}
@@ -56,6 +68,7 @@ export default function Home() {
                     {lv.title}
                   </span>
                   <span className="shrink-0 text-sm text-sub">
+                    {isCleared(attempts, mode, i) && '卒業 '}
                     {acc ? `正答率 ${Math.round(acc.rate * 100)}%` : '未挑戦'}
                   </span>
                 </div>
@@ -73,6 +86,15 @@ export default function Home() {
       </ul>
 
       <section className="mt-8 space-y-4">
+        <div>
+          <h2 className="mb-2 text-sm font-bold">正解したあと</h2>
+          <Segmented
+            label="正解したあと"
+            value={settings.autoNext ? 'auto' : 'tap'}
+            options={[['auto', '自動で次へ'], ['tap', 'タップで次へ']]}
+            onChange={(v) => set({ autoNext: v === 'auto' })}
+          />
+        </div>
         <div>
           <h2 className="mb-2 text-sm font-bold">キー</h2>
           <Segmented
