@@ -8,6 +8,8 @@ export interface Note {
   at: number
   dur: number
   gain: number
+  /** 省略時は鍵盤。lead はメロディ、残りは打楽器で midi を使わない */
+  inst?: 'lead' | 'kick' | 'snare' | 'hat'
 }
 
 export interface Phrase {
@@ -65,12 +67,73 @@ export const notePhrase = (key: number, degree: Degree, octave: number, beat: nu
 export const resolvePhrase = (key: number, degree: Degree, octave: number, beat: number) =>
   melodyPhrase(resolvePath(degree).map((s) => tonicMidi(key) + s + 12 * octave), beat * 0.45)
 
+// ---- 流し（バンド伴奏） ----
+
+export type Style = 'block' | 'arp' | 'strum'
+export interface Band {
+  style: Style
+  /** 0〜1 の乱数列。聴き直しても同じメロディになるよう、問題ごとに持っておく */
+  lead: number[]
+}
+
+export const newBand = (rand = Math.random): Band => ({
+  style: (['block', 'arp', 'strum'] as const)[Math.floor(rand() * 3)],
+  lead: Array.from({ length: 32 }, rand),
+})
+
+/** 1コード1小節で4コードを2周。steps は小節の頭 */
+export function bandPhrase(key: number, ids: ChordId[], seventh: boolean, bpm: number, band: Band, withLead: boolean): Phrase {
+  const b = 60 / bpm
+  const loop = [...ids, ...ids]
+  const cad = cadenceVoicings(key)
+  const notes: Note[] = []
+  voiceAll(key, loop, seventh, cad[cad.length - 1]).forEach((v, bar) => {
+    const t = bar * 4 * b
+    const add = (midi: number, beat: number, len: number, gain: number, inst?: Note['inst']) =>
+      notes.push({ midi, at: t + beat * b, dur: len * b, gain, inst })
+
+    for (const [beat, len] of [[0, 1.4], [1.5, 0.5], [2, 1.8]]) add(v.bass, beat, len, 0.32)
+
+    const up = v.upper
+    if (band.style === 'block') {
+      for (const m of up) {
+        add(m, 0, 1.9, 0.13)
+        add(m, 2, 1.8, 0.1)
+      }
+    } else if (band.style === 'arp') {
+      const order = [...up, ...up.slice(1, -1).reverse()]
+      for (let i = 0; i < 8; i++) add(order[i % order.length], i / 2, 1.2, 0.15)
+    } else {
+      for (const beat of [0, 1, 1.5, 2.5, 3, 3.5]) up.forEach((m, i) => add(m, beat + i * 0.02, 0.45, beat === 0 ? 0.12 : 0.08))
+    }
+
+    if (withLead) {
+      const r = band.lead.slice((bar % 4) * 8, (bar % 4) * 8 + 8)
+      const beats = r[0] < 0.5 ? [0, 1.5, 2.5] : [0.5, 1, 2, 3]
+      beats.forEach((beat, i) => add(up[Math.floor(r[i + 1] * up.length)] + 12, beat, 0.9, 0.12, 'lead'))
+    }
+
+    for (let i = 0; i < 8; i++) add(0, i / 2, 0.1, i % 2 ? 0.035 : 0.05, 'hat')
+    for (const beat of [0, 2]) add(0, beat, 0.2, 0.42, 'kick')
+    for (const beat of [1, 3]) add(0, beat, 0.2, 0.16, 'snare')
+  })
+  return { notes, steps: loop.map((_, i) => i * 4 * b), length: (loop.length * 4 + 0.5) * b }
+}
+
+/** 1の候補の音。低音を重ねて、土台らしく鳴らす */
+export function rootPhrase(key: number, degree: Degree, beat: number): Phrase {
+  const midi = tonicMidi(key) + SEMIS[degree]
+  const note = { midi, at: 0, dur: beat * 1.3, gain: 0.32 }
+  return { notes: [note, { ...note, midi: midi - 12, gain: 0.22 }], steps: [0], length: beat * 1.5 }
+}
+
 // ---- 発音 ----
 
 let ctx: AudioContext | null = null
 let wave: PeriodicWave | null = null
 let out: AudioNode | null = null
-let current: { bus: GainNode; oscs: OscillatorNode[] } | null = null
+let noise: AudioBuffer | null = null
+let current: { bus: GainNode; sources: AudioScheduledSourceNode[] } | null = null
 
 function ensure(): AudioContext {
   if (!ctx) {
@@ -81,6 +144,9 @@ function ensure(): AudioContext {
     const comp = ctx.createDynamicsCompressor()
     comp.connect(ctx.destination)
     out = comp
+    noise = ctx.createBuffer(1, ctx.sampleRate / 4, ctx.sampleRate)
+    const data = noise.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
   }
   return ctx
 }
@@ -91,13 +157,42 @@ let generation = 0
 export function stop() {
   generation++
   if (!ctx || !current) return
-  const { bus, oscs } = current
+  const { bus, sources } = current
   current = null
   const t = ctx.currentTime
   bus.gain.setValueAtTime(1, t)
   bus.gain.linearRampToValueAtTime(0, t + 0.04)
-  for (const o of oscs) o.stop(t + 0.05)
+  for (const s of sources) s.stop(t + 0.05)
 }
+
+function drum(c: AudioContext, bus: AudioNode, inst: 'kick' | 'snare' | 'hat', t: number, gain: number): AudioScheduledSourceNode {
+  const env = c.createGain()
+  const len = { kick: 0.22, snare: 0.16, hat: 0.05 }[inst]
+  env.gain.setValueAtTime(gain, t)
+  env.gain.exponentialRampToValueAtTime(0.001, t + len)
+  env.connect(bus)
+  if (inst === 'kick') {
+    const osc = c.createOscillator()
+    osc.frequency.setValueAtTime(150, t)
+    osc.frequency.exponentialRampToValueAtTime(45, t + 0.12)
+    osc.connect(env)
+    osc.start(t)
+    osc.stop(t + len)
+    return osc
+  }
+  const src = c.createBufferSource()
+  src.buffer = noise
+  const hp = c.createBiquadFilter()
+  hp.type = 'highpass'
+  hp.frequency.value = inst === 'hat' ? 8000 : 1500
+  src.connect(hp).connect(env)
+  src.start(t)
+  src.stop(t + len)
+  return src
+}
+
+/** 音が耳に届くまでの遅れ（秒）。画面の点灯を音に合わせるために使う */
+export const latency = () => 0.05 + (ctx?.outputLatency || 0)
 
 /** 前の音を止めて鳴らす */
 export async function play(phrase: Phrase): Promise<void> {
@@ -109,10 +204,12 @@ export async function play(phrase: Phrase): Promise<void> {
   const bus = c.createGain()
   bus.connect(out!)
   const t0 = c.currentTime + 0.05
-  const oscs = phrase.notes.map(({ midi, at, dur, gain }) => {
+  const sources = phrase.notes.map(({ midi, at, dur, gain, inst }) => {
+    if (inst && inst !== 'lead') return drum(c, bus, inst, t0 + at, gain)
     const freq = 440 * 2 ** ((midi - 69) / 12)
     const osc = c.createOscillator()
-    osc.setPeriodicWave(wave!)
+    if (inst === 'lead') osc.type = 'triangle'
+    else osc.setPeriodicWave(wave!)
     osc.frequency.value = freq
     const lp = c.createBiquadFilter()
     lp.type = 'lowpass'
@@ -129,7 +226,7 @@ export async function play(phrase: Phrase): Promise<void> {
     osc.stop(t + dur + 0.08)
     return osc
   })
-  current = { bus, oscs }
+  current = { bus, sources }
 }
 
 export const BEAT = { slow: 1.35, normal: 1.0, fast: 0.72 } as const

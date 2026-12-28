@@ -16,7 +16,7 @@ export default function Segmented<T extends string>({ label, value, options, onC
           type="button"
           aria-pressed={v === value}
           onClick={() => onChange(v)}
-          className={`min-h-11 flex-1 rounded-md px-1 text-sm font-bold ${v === value ? 'bg-ink text-card' : 'text-sub'}`}
+          className={`min-h-11 flex-1 whitespace-nowrap rounded-md px-0.5 text-sm font-bold ${v === value ? 'bg-ink text-card' : 'text-sub'}`}
         >
           {text}
         </button>

@@ -6,9 +6,11 @@ import Num from '@/components/Num'
 import Segmented from '@/components/Segmented'
 import { FN_FILL, fnOf } from '@/components/colors'
 import { type Attempt, itemText } from '@/lib/quiz'
-import { type Ear, confusions, itemAccuracy, lastDays } from '@/lib/stats'
+import { confusions, itemAccuracy, lastDays, speed } from '@/lib/stats'
 import { load } from '@/lib/storage'
 import { BORROWED, DEGREES, DIATONIC } from '@/lib/theory'
+
+type Ear = 'note' | 'chord'
 
 export default function Stats() {
   const [attempts, setAttempts] = useState<Attempt[] | null>(null)
@@ -26,6 +28,8 @@ export default function Stats() {
     .map((item) => ({ item, acc: itemAccuracy(attempts, ear, item) }))
     .filter((r) => r.acc !== null)
   const mixups = confusions(attempts, ear).slice(0, 5)
+
+  const fast = speed(attempts, ear)
 
   return (
     <main className="px-4 pb-28 pt-6">
@@ -52,7 +56,7 @@ export default function Stats() {
       <Segmented
         label="単音かコードか"
         value={ear}
-        options={[['note', '単音'], ['chord', 'コード・進行']]}
+        options={[['note', '単音'], ['chord', 'コード']]}
         onChange={setEar}
       />
 
@@ -60,7 +64,19 @@ export default function Stats() {
         <p className="mt-6 text-sub">まだ記録がありません。練習で10問解くと、ここに得意と苦手が出ます。</p>
       ) : (
         <>
-          <section className="mt-6">
+          {fast && (
+            <section className="mt-6">
+              <h2 className="font-bold">番号が浮かぶまで</h2>
+              <p className="mt-1">
+                <b className="font-num text-4xl font-extrabold">{fast.now.toFixed(1)}</b> 秒
+                {fast.before !== null && <span className="ml-3 text-sub">はじめの頃は {fast.before.toFixed(1)}秒</span>}
+              </p>
+              <p className="mt-1 text-sm text-sub">
+                {ear === 'note' ? '単音' : 'コード'}クイズで正解したときの、直近30問の中央値。流しでは1コードが3秒弱で過ぎるので、それより速く浮かぶのが目安です。
+              </p>
+            </section>
+          )}
+          <section className="mt-8">
             <h2 className="mb-3 font-bold">番号ごとの正答率</h2>
             <ul className="space-y-2">
               {rows.map(({ item, acc }) => (

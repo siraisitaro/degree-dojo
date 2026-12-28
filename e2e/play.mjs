@@ -36,7 +36,8 @@ async function open(path = '/', { scheme = 'light', width = 360, height = 740, s
     window.__log = []
     const start = OscillatorNode.prototype.start
     OscillatorNode.prototype.start = function (t) {
-      window.__log.push({ f: this.frequency.value, t })
+      // 打楽器(sine)とメロディ(triangle)は、コードの判定に使わない
+      if (this.type === 'custom') window.__log.push({ f: this.frequency.value, t })
       return start.call(this, t)
     }
   }, storage && JSON.stringify(storage))
@@ -119,9 +120,11 @@ async function round(mode, level, { wrongFirst = false, height } = {}) {
 
 /** おまかせ → 正解で自動的に進む → 同じキーでは短い基準 → 間違えたら止まって聴き比べ */
 async function flow() {
-  const { page, context, errors } = await open('/', { storage: settings({ keyMode: 'session', autoNext: true }) })
+  // 単音 Lv.1 を卒業済みにして、おまかせがコード Lv.1 を選ぶようにする
+  const attempts = Array.from({ length: 20 }, () => ({ t: 0, mode: 'note', level: 0, a: '1', g: '1' }))
+  const { page, context, errors } = await open('/', { storage: { ...settings({ keyMode: 'session', autoNext: true }), attempts } })
   const log = () => page.evaluate(() => window.__log.splice(0))
-  await page.getByRole('link', { name: /おまかせで10問/ }).click()
+  await page.getByRole('link', { name: /おまかせで練習 コード Lv.1/ }).click()
   await page.waitForFunction(() => window.__log.length >= 20)
   const first = listen(await log(), 'chord')
   await page.getByRole('button', { name: first.answers[0], exact: true }).click()
@@ -179,10 +182,104 @@ async function flow() {
   return 'おまかせ・自動送り・短い基準・低音だけ・聴き比べ'
 }
 
+const midiOf = (f) => Math.round(69 + 12 * Math.log2(f / 440))
+
+/** 流し: 演奏に合わせて、光った小節の番号をその場で押す */
+async function flowRound(level, bpm, questions, opts = {}) {
+  const { page, context, errors } = await open('/', { ...opts, storage: settings({ lastMode: 'flow' }) })
+  await page.locator(`a[href*="mode=flow&level=${level}"]`).click()
+  const bar = 240 / (bpm / 0.72)
+  for (let n = 1; n <= questions; n++) {
+    await page.getByLabel(`5問中 ${n}問目`).waitFor()
+    await page.waitForFunction(() => window.__log.length > 60)
+    const log = (await page.evaluate(() => window.__log.splice(0))).map(({ f, t }) => ({ m: midiOf(f), t }))
+    const cadence = log.slice(0, 16)
+    const body = log.slice(16)
+    const key = Math.min(...cadence.slice(0, 4).map((x) => x.m))
+    const t0 = Math.min(...body.map((x) => x.t))
+    const answers = Array.from({ length: 8 }, (_, i) => {
+      const ms = body.filter((x) => x.t >= t0 + i * bar - 0.01 && x.t < t0 + (i + 1) * bar - 0.01).map((x) => x.m)
+      const bass = Math.min(...ms)
+      const has = (k) => ms.some((x) => mod(x - bass) === k)
+      const minor = has(3) ? 'm' : ''
+      return DEG[mod(bass - key)] + minor + (has(11) ? '△7' : has(10) ? (minor ? '7' : '(7)') : '')
+    })
+    assert.deepEqual(answers.slice(0, 4), answers.slice(4), '2周目が違う')
+    for (let i = 0; i < 4; i++) {
+      await page.locator(`section ol li:nth-child(${i + 1}) button.ring-4`).waitFor()
+      await page.getByRole('button', { name: answers[i], exact: true }).click()
+      if (n === 1 && i === 1) await shot(page, `flow-live-${level}`)
+    }
+    await page.getByRole('button', { name: '答え合わせ' }).click()
+    assert.match(await page.locator('section p').first().textContent(), /○/, `流し Lv${level + 1}: ${answers}`)
+    await page.getByRole('button', { name: n === 5 ? '結果を見る' : '次の問題' }).click()
+  }
+  if (questions === 5) {
+    await page.getByText('このレベルは卒業です').waitFor()
+    await shot(page, 'flow-result')
+  }
+  assert.deepEqual(errors, [])
+  await context.close()
+  return `流し Lv.${level + 1}: ${questions}問、演奏中に押した番号がすべて正解`
+}
+
+/** 1探し: 鳴った音の集まりから1を割り出し、同じ高さの候補を選ぶ */
+async function keyRound(level, opts = {}) {
+  const { page, context, errors } = await open('/', { ...opts, storage: settings({ lastMode: 'key' }) })
+  await page.locator(`a[href*="mode=key&level=${level}"]`).click()
+  for (let n = 1; n <= 10; n++) {
+    await page.getByLabel(`10問中 ${n}問目`).waitFor()
+    await page.waitForFunction(() => window.__log.length >= 32)
+    const pcs = (await page.evaluate(() => window.__log.splice(0))).map((x) => mod(midiOf(x.f)))
+    const keys = Array.from({ length: 12 }, (_, k) => k).filter((k) => pcs.every((p) => mod(p - k) in DEG))
+    assert.equal(keys.length, 1, '1が一つに決まらない')
+    const candidates = page.getByRole('button', { name: /^候補/ })
+    const count = await candidates.count()
+    assert.equal(count, level ? 5 : 3)
+    let hit = -1
+    let miss = -1
+    for (let i = 0; i < count; i++) {
+      await candidates.nth(i).click()
+      await page.waitForFunction(() => window.__log.length >= 2)
+      const [{ f }] = await page.evaluate(() => window.__log.splice(0))
+      if (mod(midiOf(f)) === keys[0]) hit = i
+      else miss = i
+    }
+    const wrong = n === 2
+    await candidates.nth(wrong ? miss : hit).click()
+    if (n === 1) await shot(page, `key-ask-${level}`)
+    await page.getByRole('button', { name: 'これが1' }).click()
+    assert.match(await page.locator('section p').first().textContent(), wrong ? /×/ : /○/)
+    if (n === 2) await shot(page, `key-wrong-${level}`)
+    const over = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+    assert.ok(over <= 0, `縦に ${over}px はみ出す`)
+    await page.evaluate(() => (window.__log.length = 0))
+    await page.getByRole('button', { name: n === 10 ? '結果を見る' : '次の問題' }).click()
+  }
+  await page.getByText('1と間違えた音').waitFor()
+  assert.deepEqual(errors, [])
+  await context.close()
+  return `1探し Lv.${level + 1}: 10問、鳴った音から割り出した1と一致`
+}
+
+/** 前の版の保存データ（新しい種類の記録がない）でも開ける */
+async function oldData() {
+  const old = { attempts: [{ t: Date.now(), mode: 'chord', level: 0, a: '1', g: '4' }], settings: { keyMode: 'session', tempo: 'normal', autoNext: true, lastMode: 'prog', lastLevel: { note: 1, chord: 2, prog: 1 } } }
+  const { page, context, errors } = await open('/', { storage: old })
+  await page.getByText('今日 1問').waitFor()
+  await page.getByRole('button', { name: '流し' }).click()
+  await page.getByText('4つで、ゆっくり').waitFor()
+  await page.getByRole('link', { name: '成績', exact: true }).click()
+  await page.getByText('この2週間で 1日').waitFor()
+  assert.deepEqual(errors, [])
+  await context.close()
+  return '前の版の記録を引き継げる'
+}
+
 async function pages() {
   const now = Date.now()
   const attempts = Array.from({ length: 120 }, (_, i) => ({
-    t: now - (i % 9) * 86400000, mode: 'chord', level: 2, a: ['1', '4', '2m', '6m', '5', '3m'][i % 6], g: ['1', i % 4 ? '4' : '2m', i % 3 ? '4' : '2m', '6m', '5', i % 5 ? '3m' : '1'][i % 6],
+    t: now - (i % 9) * 86400000, ms: i < 60 ? 3100 : 1400, mode: 'chord', level: 2, a: ['1', '4', '2m', '6m', '5', '3m'][i % 6], g: ['1', i % 4 ? '4' : '2m', i % 3 ? '4' : '2m', '6m', '5', i % 5 ? '3m' : '1'][i % 6],
   }))
   for (const scheme of ['light', 'dark']) {
     for (const width of [320, 360]) {
@@ -208,10 +305,16 @@ async function pages() {
   return '各画面: 320/360px、明暗で表示崩れ・エラーなし'
 }
 
+/** Playwright の内部処理は操作とみなされ、押す前に自動で始まることがある。どちらでも1問目が出ればよい */
+const begin = (page) =>
+  Promise.all([
+    page.getByRole('button', { name: '音を出して始める' }).click({ timeout: 3000 }).catch(() => {}),
+    page.getByLabel('10問中 1問目').waitFor(),
+  ])
+
 async function directAndOffline() {
   const { page, context, errors } = await open('/play/?mode=note&level=3')
-  await page.getByRole('button', { name: '音を出して始める' }).click()
-  await page.getByLabel('10問中 1問目').waitFor()
+  await begin(page)
   await page.waitForFunction(() => window.__log.length >= 17)
   await page.evaluate(() => navigator.serviceWorker.ready)
   await page.waitForFunction(() => navigator.serviceWorker.controller)
@@ -221,8 +324,7 @@ async function directAndOffline() {
     await page.goto(root + p)
     await page.locator('h1').waitFor()
   }
-  await page.getByRole('button', { name: '音を出して始める' }).click()
-  await page.getByLabel('10問中 1問目').waitFor()
+  await begin(page)
   await context.close()
   return '直接開いても始められる / オフラインで全画面が動く'
 }
@@ -233,6 +335,12 @@ const jobs = [
   () => round('chord', 4),
   () => round('chord', 5, { wrongFirst: true, height: 620 }),
   () => round('prog', 3, { wrongFirst: true, height: 620 }),
+  () => flowRound(1, 92, 5),
+  () => flowRound(2, 100, 2, { height: 620 }),
+  () => flowRound(3, 100, 2),
+  () => keyRound(0, { height: 620 }),
+  () => keyRound(1, { width: 320 }),
+  oldData,
   flow,
   pages,
   directAndOffline,
