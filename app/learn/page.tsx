@@ -1,15 +1,17 @@
 'use client'
 
+import Link from 'next/link'
 import { useState } from 'react'
+import KeySelect from '@/components/KeySelect'
 import Nav from '@/components/Nav'
 import Num from '@/components/Num'
 import Segmented from '@/components/Segmented'
 import Stairs from '@/components/Stairs'
-import { FN_FILL, FN_LABEL, fnOf } from '@/components/colors'
+import { FN_FILL, fnOf } from '@/components/colors'
 import { usePhrase } from '@/components/usePhrase'
 import { BEAT, notePhrase, questionPhrase, resolvePhrase } from '@/lib/audio'
 import { PROGRESSIONS, itemText } from '@/lib/quiz'
-import { type ChordId, type Degree, type Fn, BORROWED, DEGREES, DIATONIC, KEYS, chordName, noteName } from '@/lib/theory'
+import { type ChordId, type Degree, type Fn, BORROWED, DEGREES, DIATONIC, FN_LABEL, chordName, noteName } from '@/lib/theory'
 
 type Ear = 'note' | 'chord'
 
@@ -69,20 +71,7 @@ export default function Learn() {
             }}
           />
         </div>
-        <label className="flex items-center gap-2 rounded-lg border border-line bg-card px-3 text-sm font-bold">
-          キー
-          <select
-            value={key}
-            onChange={(e) => setKey(Number(e.target.value))}
-            className="min-h-11 bg-card font-num text-lg font-bold text-ink"
-          >
-            {KEYS.map((k, i) => (
-              <option key={k} value={i}>
-                {k}
-              </option>
-            ))}
-          </select>
-        </label>
+        <KeySelect value={key} onChange={setKey} />
       </div>
 
       <div className="mb-4 min-h-36 rounded-lg bg-card p-4 ring-1 ring-line">
@@ -129,6 +118,11 @@ export default function Learn() {
       <p className="mt-3 text-sm text-sub">
         段差は音の間隔。3→4と7→1だけ半分の段差（半音）で、だから4は3へ、7は1へ動きたがります。
       </p>
+
+      <Link href="/make/" className="mt-7 block rounded-lg bg-ink px-4 py-4 text-card">
+        <span className="block text-lg font-bold">進行をつくる</span>
+        <span className="text-sm opacity-80">番号を1つ入れ替えて、前と後を聴き比べる</span>
+      </Link>
 
       <section className="mt-9">
         <h2 className="text-lg font-black">数字で数える理由</h2>

@@ -8,13 +8,6 @@ export const FN_FILL: Record<Fn, string> = {
   X: 'bg-fnX text-white',
 }
 
-export const FN_LABEL: Record<Fn, string> = {
-  T: '落ち着く',
-  S: '動きだす',
-  D: '1に帰りたい',
-  X: 'キーの外から',
-}
-
 const NOTE_FN: Record<string, Fn> = { '1': 'T', '2': 'S', '3': 'T', '4': 'S', '5': 'T', '6': 'S', '7': 'D' }
 
 export const fnOf = (mode: Mode, item: string): Fn =>

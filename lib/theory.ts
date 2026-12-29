@@ -2,6 +2,14 @@
 
 /** T=落ち着く / S=ひらく / D=戻りたい / X=キーの外から借りてきた */
 export type Fn = 'T' | 'S' | 'D' | 'X'
+
+export const FN_LABEL: Record<Fn, string> = {
+  T: '落ち着く',
+  S: '動きだす',
+  D: '1に帰りたい',
+  X: 'キーの外から',
+}
+
 export type Degree = 1 | 2 | 3 | 4 | 5 | 6 | 7
 
 export const DEGREES: Degree[] = [1, 2, 3, 4, 5, 6, 7]
@@ -80,6 +88,26 @@ export function chordPcs(key: number, id: ChordId, seventh = false): number[] {
 export const commonTones = (a: ChordId, b: ChordId) => {
   const pb = chordPcs(0, b)
   return chordPcs(0, a).filter((p) => pb.includes(p)).length
+}
+
+/** 進行の中の1つを a から b に替えたとき、何が変わるか */
+export function swapText(a: ChordId, b: ChordId): string {
+  const [x, y] = [CHORDS[a], CHORDS[b]]
+  const near =
+    x.degree === y.degree
+      ? `土台の音は同じで、${y.intervals === MAJ ? '明るく' : '暗く'}なった。`
+      : commonTones(a, b) >= 2
+        ? `${a}と${b}は3音のうち2音が同じ。`
+        : ''
+  const role =
+    y.fn === 'X'
+      ? 'キーの外の音が入って、景色が変わる。'
+      : x.fn === y.fn
+        ? `役割は同じ「${FN_LABEL[y.fn]}」なので、話の流れは変わらない。`
+        : x.fn === 'X'
+          ? `キーの中の音だけに戻り、役割は「${FN_LABEL[y.fn]}」になった。`
+          : `役割が「${FN_LABEL[x.fn]}」から「${FN_LABEL[y.fn]}」に変わった。`
+  return near + role
 }
 
 export interface Voicing {
