@@ -97,6 +97,13 @@ export const PROGRESSIONS: Progression[] = [
   { name: 'アンダルシア進行', chords: ['6m', '5', '4', '3'], note: 'スペイン風。最後の3は、6mへ強く戻りたがる。' },
 ]
 
+/** 1つだけ入れ替えて違いを聴く実験 */
+export const EXPERIMENTS: { title: string; before: ChordId[]; after: ChordId[]; note: string }[] = [
+  { title: '帰ると見せて、はぐらかす', before: ['1', '4', '5', '1'], after: ['1', '4', '5', '6m'], note: '最後の1を6mに。終わるはずが、終わらない。' },
+  { title: '帰る直前に曇らせる', before: ['1', '5', '4', '1'], after: ['1', '5', '4m', '1'], note: '4を4mに。たった1音、半音下がるだけ。' },
+  { title: '切なさを強める', before: ['4', '5', '3m', '6m'], after: ['4', '5', '3', '6m'], note: '3mを3に。6mへ引っぱる力が強くなる。' },
+]
+
 export const findProgression = (chords: Item[]) =>
   PROGRESSIONS.find((p) => p.chords.join() === chords.join())
 
@@ -152,8 +159,9 @@ export function nextItem(mode: Mode, level: Level, attempts: Attempt[], recent: 
   return pick(pool, pool.map((i) => weightOf(i, mode, attempts)), rand)
 }
 
-export function nextProgression(level: Level, attempts: Attempt[], previous: Item[] | null, rand: Rand = Math.random): Item[] {
-  const same = (a: Item[]) => previous !== null && a.join() === previous.join()
+/** used に入っている進行は出さない。覚えた答えで正解できてしまうのを防ぐ */
+export function nextProgression(level: Level, attempts: Attempt[], used: Item[][], rand: Rand = Math.random): Item[] {
+  const same = (a: Item[]) => used.some((u) => u.join() === a.join())
   const known = PROGRESSIONS.map((p) => p.chords as Item[]).filter(
     (c) => c.every((x) => level.pool.includes(x)) && !same(c),
   )
@@ -173,9 +181,9 @@ export function nextProgression(level: Level, attempts: Attempt[], previous: Ite
  * - 4度と7度の音が両方あれば、キーは一つに絞れる
  * - 6m で始まる・終わると、6m を家と感じても間違いとは言えない
  */
-export function nextKeyProgression(level: number, previous: Item[] | null, rand: Rand = Math.random): Item[] {
+export function nextKeyProgression(level: number, used: Item[][], rand: Rand = Math.random): Item[] {
   for (;;) {
-    const p = nextProgression(LEVELS.key[level], [], previous, rand)
+    const p = nextProgression(LEVELS.key[level], [], used, rand)
     const pcs = p.flatMap((c) => chordPcs(0, c as ChordId))
     const decided = p.includes('1') && pcs.includes(5) && pcs.includes(11)
     if (decided && p[0] !== '6m' && p[3] !== '6m' && (level > 0 || p[3] === '1')) return p

@@ -44,6 +44,7 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
   const settings = useRef<Settings>(DEFAULT_SETTINGS)
   const attempts = useRef<Attempt[]>([])
   const recent = useRef<Item[]>([])
+  const used = useRef<Item[][]>([])
   const { step, run, halt } = usePhrase()
 
   const beat = () => BEAT[settings.current.tempo]
@@ -86,9 +87,10 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
       const key = keyMode === 'fixed' ? 0 : keyMode === 'session' && prev ? prev.key : randomKey()
       const items =
         size === 4
-          ? nextProgression(lv, attempts.current, prev?.items ?? null)
+          ? nextProgression(lv, attempts.current, used.current)
           : [nextItem(mode, lv, attempts.current, recent.current)]
       if (size === 1) recent.current.push(items[0])
+      else used.current.push(items)
       const question = { key, items, octave: lv.wide ? Math.floor(Math.random() * 3) - 1 : 0, band: newBand() }
       heardAt.current = null
       setQ(question)
@@ -104,6 +106,8 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
     settings.current = updateSettings({ lastMode: mode, lastLevel: { ...s.settings.lastLevel, [mode]: level } })
     attempts.current = s.attempts
     recent.current = []
+    // 直前の回の最後とも重ならないようにする
+    used.current = used.current.slice(-1)
     setResults([])
     setFinished(false)
     next(null)

@@ -15,7 +15,7 @@ export default function Nav() {
     <nav className="fixed inset-x-0 bottom-0 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto grid max-w-md grid-cols-3">
         {TABS.map((t) => {
-          const on = path.replace(/\/$/, '') === t.href.replace(/\/$/, '')
+          const on = path.replace(/^\/make\/?$/, '/learn').replace(/\/$/, '') === t.href.replace(/\/$/, '')
           return (
             <Link
               key={t.href}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   type ChordId, CHORDS, DEGREES, KEYS, SEMIS,
-  chordName, chordPcs, chordText, commonTones, noteName, resolvePath, tonicMidi, voiceAll,
+  chordName, chordPcs, chordText, commonTones, noteName, resolvePath, swapText, tonicMidi, voiceAll,
 } from '../lib/theory'
 
 const key = (k: string) => KEYS.indexOf(k as (typeof KEYS)[number])
@@ -64,5 +64,14 @@ describe('鳴らす音', () => {
     expect(resolvePath(3)).toEqual([4, 2, 0])
     expect(resolvePath(7)).toEqual([11, 12])
     expect(DEGREES.every((d) => resolvePath(d).at(-1)! % 12 === 0)).toBe(true)
+  })
+})
+
+describe('入れ替えの説明', () => {
+  it('共通音と役割の変化を言う', () => {
+    expect(swapText('1', '6m')).toBe('1と6mは3音のうち2音が同じ。役割は同じ「落ち着く」なので、話の流れは変わらない。')
+    expect(swapText('5', '4')).toBe('役割が「1に帰りたい」から「動きだす」に変わった。')
+    expect(swapText('4', '4m')).toBe('土台の音は同じで、暗くなった。キーの外の音が入って、景色が変わる。')
+    expect(swapText('3', '3m')).toBe('土台の音は同じで、暗くなった。キーの中の音だけに戻り、役割は「落ち着く」になった。')
   })
 })

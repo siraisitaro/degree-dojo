@@ -25,7 +25,7 @@
 ## 構成
 - `lib/theory.ts` 音名・コード・ボイシング / `lib/quiz.ts` レベル・出題・定番進行 / `lib/stats.ts` 集計
 - `lib/audio.ts` フレーズ作成と発音 / `lib/storage.ts` 保存
-- `components/Session.tsx` 単音・コード・進行・流し / `components/KeySession.tsx` 1探し / `components/Stairs.tsx` 階段鍵盤（段差＝半音の数）
+- `components/Session.tsx` 単音・コード・進行・流し / `components/KeySession.tsx` 1探し / `app/make/page.tsx` 進行をつくる（1手前と聴き比べる） / `components/Stairs.tsx` 階段鍵盤（段差＝半音の数）
 - `scripts/build-sw.mjs` ビルド後に全ファイル先読みの Service Worker を生成
 
 ## コマンド

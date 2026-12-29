@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Attempt, LEVELS, PATH, PROGRESSIONS, keyCandidates, nextItem, nextKeyProgression, nextProgression, weightOf } from '../lib/quiz'
+import { type Attempt, EXPERIMENTS, LEVELS, PATH, PROGRESSIONS, keyCandidates, nextItem, nextKeyProgression, nextProgression, weightOf } from '../lib/quiz'
 import { newBand, bandPhrase } from '../lib/audio'
 import { SEMIS, chordPcs, type ChordId } from '../lib/theory'
 import { confusions, isCleared, itemAccuracy, lastDays, levelAccuracy, recommend, remaining, speed } from '../lib/stats'
@@ -30,17 +30,18 @@ describe('出題', () => {
     for (let i = 0; i < 2000; i++) recent.push(nextItem('chord', LEVELS.chord[0], [], recent))
     expect(recent.some((x, i) => i > 1 && x === recent[i - 1] && x === recent[i - 2])).toBe(false)
   })
-  it('進行はレベルの範囲内の4つで、直前と同じものは出ない', () => {
+  it('進行はレベルの範囲内の4つで、1回10問の中で重複しない', () => {
     for (const lv of [...LEVELS.prog, ...LEVELS.flow]) {
-      let prev: string[] | null = null
-      for (let i = 0; i < 500; i++) {
-        const p: string[] = nextProgression(lv, [], prev)
-        expect(p).toHaveLength(4)
-        expect(p.every((c) => lv.pool.includes(c))).toBe(true)
-        expect(p.join()).not.toBe(prev?.join())
-        prev = p
+      for (let r = 0; r < 60; r++) {
+        const used: string[][] = []
+        for (let i = 0; i < 10; i++) used.push(nextProgression(lv, [], used))
+        expect(used.every((p) => p.length === 4 && p.every((c) => lv.pool.includes(c)))).toBe(true)
+        expect(new Set(used.map(String)).size).toBe(10)
       }
     }
+  })
+  it('実験は、ちょうど1つだけ違う', () => {
+    for (const e of EXPERIMENTS) expect(e.before.filter((c, i) => c !== e.after[i])).toHaveLength(1)
   })
   it('定番進行に重複がない', () => {
     expect(new Set(PROGRESSIONS.map((p) => p.chords.join())).size).toBe(PROGRESSIONS.length)
@@ -66,16 +67,17 @@ describe('1探し', () => {
   it('どのキーの進行か一つに決まり、6mで始まりも終わりもしない', () => {
     const scale = Object.values(SEMIS)
     for (const level of [0, 1]) {
-      let prev: string[] | null = null
+      let used: string[][] = []
       for (let i = 0; i < 300; i++) {
-        const p: string[] = nextKeyProgression(level, prev)
+        const p = nextKeyProgression(level, used)
         const pcs = p.flatMap((c) => chordPcs(0, c as ChordId))
         const keys = Array.from({ length: 12 }, (_, k) => k).filter((k) => pcs.every((x) => scale.includes((x - k + 12) % 12)))
         expect(keys).toEqual([0])
         expect(p).toContain('1')
         expect([p[0], p[3]]).not.toContain('6m')
         if (level === 0) expect(p[3]).toBe('1')
-        prev = p
+        expect(used.map(String)).not.toContain(String(p))
+        used = [...used, p].slice(-5)
       }
     }
   })

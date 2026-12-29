@@ -31,6 +31,8 @@ export default function KeySession({ level }: { level: number }) {
   const [answers, setAnswers] = useState<Item[]>([])
   const [finished, setFinished] = useState(false)
   const beat = useRef<number>(BEAT.normal)
+  // Lv.1 で条件に合う進行は10通りしかないので、避けるのは直近5問まで
+  const used = useRef<Item[][]>([])
   const { step, run, halt } = usePhrase()
   const round = roundOf('key')
 
@@ -48,9 +50,11 @@ export default function KeySession({ level }: { level: number }) {
   const next = useCallback(
     (prev: Question | null) => {
       const k = Math.floor(Math.random() * 11)
+      const items = nextKeyProgression(level, used.current)
+      used.current = [...used.current, items].slice(-5)
       const question = {
         key: prev && k >= prev.key ? k + 1 : k,
-        items: nextKeyProgression(level, prev?.items ?? null),
+        items,
         candidates: keyCandidates(level),
       }
       setQ(question)

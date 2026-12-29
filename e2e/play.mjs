@@ -262,6 +262,56 @@ async function keyRound(level, opts = {}) {
   return `1探し Lv.${level + 1}: 10問、鳴った音から割り出した1と一致`
 }
 
+/** 進行をつくる: 替えた音がその場で鳴り、前後を正しい順に聴き比べられる */
+async function make(opts) {
+  const { page, context, errors } = await open('/learn/', opts)
+  await page.getByRole('link', { name: /進行をつくる/ }).click()
+  await page.getByRole('heading', { name: '進行をつくる' }).waitFor()
+  const heard = async (chords, key = 7) => {
+    await page.waitForFunction((n) => window.__log.length >= n, chords * 4)
+    return listen(await page.evaluate(() => window.__log.splice(0)), 'chord', 0, key).answers
+  }
+  const pad = (name) => page.getByRole('button', { name, exact: true })
+  await page.locator('select').first().selectOption({ label: 'G' })
+
+  await pad('聴く').click()
+  assert.deepEqual(await heard(4), ['4', '5', '3m', '6m'])
+  await pad('止める').click()
+  assert.ok(await pad('聴き比べる').isDisabled())
+
+  await pad('3番目 3m').click()
+  assert.deepEqual(await heard(1), ['3m'])
+  await pad('3').click()
+  assert.deepEqual(await heard(4), ['4', '5', '3', '6m'])
+  await page.getByText('土台の音は同じで、明るくなった。').waitFor()
+  await page.getByRole('list', { name: 'いまの進行' }).getByText('B', { exact: true }).waitFor()
+  await shot(page, `make-${opts.width}`)
+  await pad('聴き比べる').click()
+  assert.deepEqual(await heard(8), ['4', '5', '3m', '6m', '4', '5', '3', '6m'])
+  await page.getByText('♪ 替える前').waitFor()
+  await pad('前に戻す').click()
+  await pad('3番目 3m').waitFor()
+  await page.getByText('これは王道進行です。').waitFor()
+
+  await page.getByRole('button', { name: /はぐらかす/ }).click()
+  assert.deepEqual(await heard(8), ['1', '4', '5', '1', '1', '4', '5', '6m'])
+  await pad('4番目 6m').waitFor()
+  await page.getByLabel('定番の進行から始める').selectOption('丸サ進行')
+  await pad('2番目 3(7)').waitFor()
+  await pad('聴く').click()
+  await page.waitForFunction(() => window.__log.length >= 20)
+  assert.deepEqual(listen(await page.evaluate(() => window.__log.splice(0)), 'chord', 0, 7).answers, ['4△7', '3(7)', '6m7', '5m7'])
+
+  await page.getByRole('button', { name: 'ドラムとベースつき' }).click()
+  await pad('聴く').click()
+  await page.waitForFunction(() => window.__log.length > 60)
+  await page.getByRole('link', { name: '学ぶに戻る' }).click()
+  await page.getByRole('heading', { name: '学ぶ' }).waitFor()
+  assert.deepEqual(errors, [])
+  await context.close()
+  return `進行をつくる ${opts.width}px: 入れ替え・聴き比べ・戻す・実験・7th・伴奏`
+}
+
 /** 前の版の保存データ（新しい種類の記録がない）でも開ける */
 async function oldData() {
   const old = { attempts: [{ t: Date.now(), mode: 'chord', level: 0, a: '1', g: '4' }], settings: { keyMode: 'session', tempo: 'normal', autoNext: true, lastMode: 'prog', lastLevel: { note: 1, chord: 2, prog: 1 } } }
@@ -296,6 +346,11 @@ async function pages() {
         }
       }
       await page.getByRole('link', { name: '学ぶ', exact: true }).click()
+      await page.getByRole('link', { name: /進行をつくる/ }).click()
+      await page.getByRole('heading', { name: '進行をつくる' }).waitFor()
+      assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, `進行をつくる ${width}px で横にはみ出す`)
+      if (SHOTS && width === 360) await page.screenshot({ path: `${SHOTS}/make-full-${scheme}.png`, fullPage: true })
+      await page.getByRole('link', { name: '学ぶに戻る' }).click()
       await page.getByRole('button', { name: '4m', exact: true }).click()
       await page.getByText('Fm', { exact: true }).first().waitFor()
       assert.deepEqual(errors, [])
@@ -320,7 +375,7 @@ async function directAndOffline() {
   await page.waitForFunction(() => navigator.serviceWorker.controller)
   assert.deepEqual(errors, [])
   await context.setOffline(true)
-  for (const p of ['/', '/learn/', '/stats/', '/play/?mode=chord&level=1']) {
+  for (const p of ['/', '/learn/', '/make/', '/stats/', '/play/?mode=chord&level=1']) {
     await page.goto(root + p)
     await page.locator('h1').waitFor()
   }
@@ -340,6 +395,8 @@ const jobs = [
   () => flowRound(3, 100, 2),
   () => keyRound(0, { height: 620 }),
   () => keyRound(1, { width: 320 }),
+  () => make({ width: 360 }),
+  () => make({ width: 320, scheme: 'dark' }),
   oldData,
   flow,
   pages,
