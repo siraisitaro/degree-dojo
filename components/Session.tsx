@@ -2,19 +2,23 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BEAT, bassPhrase, cadencePhrase, homePhrase, notePhrase, questionPhrase, resolvePhrase } from '@/lib/audio'
+import {
+  type Band, BEAT, bandPhrase, bassPhrase, cadencePhrase, homePhrase, newBand, notePhrase, questionPhrase, resolvePhrase,
+} from '@/lib/audio'
 import {
   type Attempt, type Item, type Mode,
-  LEVELS, MODE_LABEL, findProgression, itemDegree, itemText, nextItem, nextProgression,
+  LEVELS, MODE_LABEL, findProgression, itemDegree, itemText, nextItem, nextProgression, roundOf,
 } from '@/lib/quiz'
 import { type Settings, DEFAULT_SETTINGS, addAttempts, load, updateSettings } from '@/lib/storage'
 import { type ChordId, type Degree, KEYS, chordName, commonTones, noteName } from '@/lib/theory'
 import Num from './Num'
+import Result from './Result'
 import Stairs, { type Mark } from './Stairs'
+import StartScreen from './StartScreen'
+import { Main, Sub } from './buttons'
 import { FN_FILL, fnOf } from './colors'
+import { useAutoStart } from './useAutoStart'
 import { usePhrase } from './usePhrase'
-
-const ROUND = 10
 
 /** 問題の前に鳴らす基準。同じキーが続くときは short で待ち時間を減らす */
 type Cue = 'full' | 'short' | 'none'
@@ -23,17 +27,19 @@ interface Question {
   key: number
   items: Item[]
   octave: number
+  band: Band
 }
 
 export default function Session({ mode, level }: { mode: Mode; level: number }) {
   const lv = LEVELS[mode][level]
   const seventh = !!lv.seventh
-  const size = mode === 'prog' ? 4 : 1
+  const size = mode === 'prog' || mode === 'flow' ? 4 : 1
+  const round = roundOf(mode)
 
   const [q, setQ] = useState<Question | null>(null)
   const [given, setGiven] = useState<Item[]>([])
   const [checked, setChecked] = useState(false)
-  const [results, setResults] = useState<{ q: Question; given: Item[] }[]>([])
+  const [results, setResults] = useState<{ q: Question; given: Item[]; ms?: number }[]>([])
   const [finished, setFinished] = useState(false)
   const settings = useRef<Settings>(DEFAULT_SETTINGS)
   const attempts = useRef<Attempt[]>([])
@@ -41,6 +47,12 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
   const { step, run, halt } = usePhrase()
 
   const beat = () => BEAT[settings.current.tempo]
+
+  // 問題のコードが鳴り始めた時刻。答えるまでの速さを測る
+  const heardAt = useRef<number | null>(null)
+  useEffect(() => {
+    if (step?.tag === 'q') heardAt.current ??= performance.now()
+  }, [step])
 
   const itemsPhrase = useCallback(
     (question: Question, items: Item[]) =>
@@ -52,12 +64,16 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
 
   const ask = useCallback(
     (question: Question, cue: Cue) => {
-      const body = { tag: 'q', phrase: itemsPhrase(question, question.items) }
+      const phrase =
+        mode === 'flow'
+          ? bandPhrase(question.key, question.items as ChordId[], seventh, lv.bpm! / beat(), question.band, !!lv.lead)
+          : itemsPhrase(question, question.items)
+      const body = { tag: 'q', phrase }
       if (cue === 'full') void run([{ tag: 'key', phrase: cadencePhrase(question.key, beat()) }, body])
       else if (cue === 'short') void run([{ tag: 'base', phrase: homePhrase(question.key, beat()) }, body])
       else void run([body])
     },
-    [itemsPhrase, run],
+    [itemsPhrase, lv, mode, run, seventh],
   )
 
   const next = useCallback(
@@ -69,17 +85,18 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
       }
       const key = keyMode === 'fixed' ? 0 : keyMode === 'session' && prev ? prev.key : randomKey()
       const items =
-        mode === 'prog'
+        size === 4
           ? nextProgression(lv, attempts.current, prev?.items ?? null)
           : [nextItem(mode, lv, attempts.current, recent.current)]
-      if (mode !== 'prog') recent.current.push(items[0])
-      const question = { key, items, octave: lv.wide ? Math.floor(Math.random() * 3) - 1 : 0 }
+      if (size === 1) recent.current.push(items[0])
+      const question = { key, items, octave: lv.wide ? Math.floor(Math.random() * 3) - 1 : 0, band: newBand() }
+      heardAt.current = null
       setQ(question)
       setGiven([])
       setChecked(false)
       ask(question, prev?.key === key ? 'short' : 'full')
     },
-    [ask, lv, mode],
+    [ask, lv, mode, size],
   )
 
   const begin = useCallback(() => {
@@ -92,16 +109,10 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
     next(null)
   }, [level, mode, next])
 
-  // 一覧から来たときはすぐ鳴らせる。直接開いたときは、音を出す許可のためにタップが要る
-  const started = useRef(false)
-  useEffect(() => {
-    if (started.current || !navigator.userActivation?.hasBeenActive) return
-    started.current = true
-    begin()
-  }, [begin])
+  useAutoStart(begin)
 
   const advance = () => {
-    if (results.length >= ROUND) {
+    if (results.length >= round) {
       halt()
       setFinished(true)
     } else next(q)
@@ -115,13 +126,13 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
   })
   useEffect(() => {
     if (!auto) return
-    const wait = mode === 'prog' ? 2600 : mode === 'chord' ? 1300 : 2400
+    const wait = size === 4 ? 2600 : mode === 'chord' ? 1300 : 2400
     const id = setTimeout(() => {
       setAuto(false)
       if (!document.hidden) advanceRef.current()
     }, wait)
     return () => clearTimeout(id)
-  }, [auto, mode])
+  }, [auto, mode, size])
 
   const hear = (fn: () => void) => () => {
     setAuto(false)
@@ -131,8 +142,9 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
   const check = (answer: Item[]) => {
     if (!q) return
     const now = Date.now()
-    attempts.current = addAttempts(q.items.map((a, i) => ({ t: now, mode, level, a, g: answer[i] })))
-    setResults((r) => [...r, { q, given: answer }])
+    const ms = size === 1 && heardAt.current !== null ? Math.round(performance.now() - heardAt.current) : undefined
+    attempts.current = addAttempts(q.items.map((a, i) => ({ t: now, mode, level, a, g: answer[i], ms })))
+    setResults((r) => [...r, { q, given: answer, ms }])
     setChecked(true)
     setAuto(settings.current.autoNext && q.items.every((a, i) => a === answer[i]))
     if (mode === 'note') {
@@ -142,6 +154,11 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
     }
   }
 
+  // 次に書き込む枠。流しでは、いま鳴っている小節。番号は空文字なら未回答
+  const firstEmpty = Array.from({ length: size }, (_, i) => given[i] ?? '').indexOf('')
+  const cursor = mode === 'flow' && step?.tag === 'q' ? step.index % 4 : firstEmpty
+  const full = size === 4 && firstEmpty === -1
+
   const tap = (item: Item) => {
     if (!q) return
     // 答えたあとは、同じキーで好きな番号を鳴らして確かめられる
@@ -150,29 +167,31 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
       void run([{ tag: 'try', phrase: itemsPhrase(q, [item]) }])
       return
     }
-    if (given.length >= size) return
-    const answer = [...given, item]
+    if (size === 1) {
+      if (given.length > 0) return
+      setGiven([item])
+      check([item])
+      return
+    }
+    if (cursor === -1) return
+    const answer = Array.from({ length: size }, (_, i) => (i === cursor ? item : (given[i] ?? '')))
     setGiven(answer)
-    if (size === 1) check(answer)
   }
 
-  if (!q) {
+  if (!q) return <StartScreen mode={mode} level={level} onStart={begin} />
+
+  if (finished) {
     return (
-      <main className="flex min-h-dvh flex-col items-center justify-center gap-6 px-6 text-center">
-        <h1 className="text-xl font-black">
-          {MODE_LABEL[mode]} Lv.{level + 1} {lv.title}
-        </h1>
-        <button type="button" onClick={begin} className="w-full rounded-lg bg-ink py-4 text-lg font-bold text-card">
-          音を出して始める
-        </button>
-        <Link href="/" className="p-3 font-bold text-sub">
-          一覧に戻る
-        </Link>
-      </main>
+      <Result
+        mode={mode}
+        level={level}
+        score={results.filter((r) => r.q.items.every((a, i) => a === r.given[i])).length}
+        total={results.length}
+        pairs={results.flatMap((r) => r.q.items.map((a, i) => ({ a, g: r.given[i], ms: r.ms })))}
+        onAgain={begin}
+      />
     )
   }
-
-  if (finished) return <Result mode={mode} level={level} results={results} onAgain={begin} />
 
   const listeningKey = step?.tag === 'key' || step?.tag === 'base'
   const right = checked && q.items.every((a, i) => a === given[i])
@@ -182,7 +201,7 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
     mode === 'note' ? noteName(q.key, Number(item) as Degree) : chordName(q.key, item as ChordId, seventh)
   const marks: Record<string, Mark> =
     checked && size === 1 ? { [given[0]]: 'wrong' as Mark, [q.items[0]]: 'right' as Mark } : {}
-  const known = mode === 'prog' ? findProgression(q.items) : undefined
+  const known = size === 4 ? findProgression(q.items) : undefined
 
   return (
     <main className="flex min-h-dvh flex-col px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
@@ -193,8 +212,8 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
         <p className="text-sm font-bold">
           {MODE_LABEL[mode]} Lv.{level + 1}
         </p>
-        <p className="font-num font-bold" aria-label={`${ROUND}問中 ${count}問目`}>
-          {count}/{ROUND}
+        <p className="font-num font-bold" aria-label={`${round}問中 ${count}問目`}>
+          {count}/{round}
         </p>
       </header>
 
@@ -210,14 +229,22 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
               ))}
             </p>
           </>
-        ) : mode === 'prog' ? (
+        ) : size === 4 ? (
           <Slots
             q={q}
             given={given}
             checked={checked}
             seventh={seventh}
-            playing={step?.tag === 'q' || step?.tag === 'mine' || step?.tag === 'bass' ? step.index : null}
+            title={
+              mode === 'flow'
+                ? step?.tag === 'q'
+                  ? `${step.index < 4 ? '1' : '2'}周目 鳴っているコードの番号を押す`
+                  : '空いた枠は、もう一度聴いて埋める'
+                : '4つのコードを順番に'
+            }
+            playing={step && ['q', 'mine', 'bass'].includes(step.tag) ? step.index % 4 : null}
             real={real}
+            onClear={(i) => setGiven(given.map((g, j) => (j === i ? '' : g)))}
             onPlay={(i) => hear(() => void run([{ tag: 'one', phrase: itemsPhrase(q, [q.items[i]]) }]))()}
           />
         ) : checked ? (
@@ -249,7 +276,7 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
       <p className="mb-2 h-5 text-center text-sm font-bold">
         {checked && step?.tag === 'mine' && `♪ 自分の答え ${given.map(label).join(' ')}`}
         {checked && !right && step?.tag === 'q' && `♪ 正解 ${q.items.map(label).join(' ')}`}
-        {checked && !step && !right && mode !== 'prog' && (
+        {checked && !step && !right && size === 1 && (
           <span className="font-normal text-sub">番号を押すと、このキーで鳴ります</span>
         )}
       </p>
@@ -276,31 +303,31 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
         )}
       </div>
 
-      {!(checked && mode === 'prog') && (
+      {!(checked && size === 4) && (
         <Stairs
           mode={mode}
           pool={lv.pool}
           seventh={seventh}
           marks={marks}
-          disabled={listeningKey || (!checked && given.length >= size)}
+          disabled={listeningKey || (!checked && size === 4 && cursor === -1)}
           onTap={tap}
         />
       )}
 
       <div className="sticky bottom-0 mt-2 flex h-[4.5rem] gap-2 bg-ground py-2">
         {checked ? (
-          <Main onClick={hear(advance)}>{results.length >= ROUND ? '結果を見る' : '次の問題'}</Main>
-        ) : mode === 'prog' ? (
+          <Main onClick={hear(advance)}>{results.length >= round ? '結果を見る' : '次の問題'}</Main>
+        ) : size === 4 ? (
           <>
             <button
               type="button"
-              disabled={given.length === 0}
-              onClick={() => setGiven(given.slice(0, -1))}
+              disabled={!given.some(Boolean)}
+              onClick={() => setGiven([])}
               className="rounded-lg border-2 border-line px-5 font-bold disabled:opacity-40"
             >
-              1つ消す
+              全部消す
             </button>
-            <Main disabled={given.length < size} onClick={() => check(given)}>
+            <Main disabled={!full} onClick={() => check(given)}>
               答え合わせ
             </Main>
           </>
@@ -308,16 +335,6 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
       </div>
     </main>
   )
-}
-
-function Main(props: { onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
-  return (
-    <button type="button" {...props} className="flex-1 rounded-lg bg-ink text-lg font-bold text-card disabled:opacity-30" />
-  )
-}
-
-function Sub(props: { onClick: () => void; children: React.ReactNode }) {
-  return <button type="button" {...props} className="min-h-12 rounded-lg bg-card text-sm font-bold ring-1 ring-line" />
 }
 
 /** 間違えた2つのコードがなぜ似て聴こえるか */
@@ -340,17 +357,19 @@ interface SlotsProps {
   given: Item[]
   checked: boolean
   seventh: boolean
+  title: string
   playing: number | null
   real: (item: Item) => string
   onPlay: (i: number) => void
+  onClear: (i: number) => void
 }
 
-function Slots({ q, given, checked, seventh, playing, real, onPlay }: SlotsProps) {
+function Slots({ q, given, checked, seventh, title, playing, real, onPlay, onClear }: SlotsProps) {
   const hits = q.items.filter((a, i) => a === given[i]).length
   return (
     <div className="w-full">
       <p className="mb-3 font-bold">
-        {checked ? (hits === 4 ? '○ 4つとも正解' : `4つ中 ${hits}つ正解`) : '4つのコードを順番に'}
+        {checked ? (hits === 4 ? '○ 4つとも正解' : `4つ中 ${hits}つ正解`) : title}
       </p>
       <ol className="grid grid-cols-4 gap-2">
         {q.items.map((a, i) => {
@@ -360,12 +379,12 @@ function Slots({ q, given, checked, seventh, playing, real, onPlay }: SlotsProps
             <li key={i}>
               <button
                 type="button"
-                disabled={!checked}
-                onClick={() => onPlay(i)}
+                disabled={!item}
+                onClick={() => (checked ? onPlay(i) : onClear(i))}
                 aria-label={
                   checked
                     ? `${i + 1}番目 正解は${itemText('prog', a, seventh)}。押すと鳴る`
-                    : `${i + 1}番目 ${item ? itemText('prog', item, seventh) : '未回答'}`
+                    : `${i + 1}番目 ${item ? `${itemText('prog', item, seventh)}。押すと消える` : '未回答'}`
                 }
                 className={`flex h-20 w-full items-center justify-center rounded-lg text-4xl ${
                   item ? FN_FILL[fnOf('prog', item)] : 'border-2 border-dashed border-line'
@@ -384,86 +403,5 @@ function Slots({ q, given, checked, seventh, playing, real, onPlay }: SlotsProps
         })}
       </ol>
     </div>
-  )
-}
-
-interface ResultProps {
-  mode: Mode
-  level: number
-  results: { q: Question; given: Item[] }[]
-  onAgain: () => void
-}
-
-function Result({ mode, level, results, onAgain }: ResultProps) {
-  const lv = LEVELS[mode][level]
-  const pairs = results.flatMap((r) => r.q.items.map((a, i) => ({ a, g: r.given[i] })))
-  const wrong = pairs.filter((p) => p.a !== p.g)
-  const rate = 1 - wrong.length / pairs.length
-  const perfect = results.filter((r) => r.q.items.every((a, i) => a === r.given[i])).length
-  const canGoUp = rate >= 0.8 && level + 1 < LEVELS[mode].length
-  const grouped = [...new Set(wrong.map((w) => `${w.a}>${w.g}`))].map((k) => {
-    const [a, g] = k.split('>')
-    return { a, g, n: wrong.filter((w) => w.a === a && w.g === g).length }
-  })
-  const text = (i: Item) => itemText(mode, i, lv.seventh)
-
-  return (
-    <main className="flex min-h-dvh flex-col px-4 pb-6 pt-10">
-      <h1 className="text-sm font-bold text-sub">
-        {MODE_LABEL[mode]} Lv.{level + 1} {lv.title}
-      </h1>
-      <p className="mt-2 font-num text-7xl font-extrabold">
-        {perfect}
-        <span className="text-3xl">/{results.length}</span>
-      </p>
-      {mode === 'prog' && (
-        <p className="mt-1 text-sub">
-          コード単位では {pairs.length - wrong.length}/{pairs.length}
-        </p>
-      )}
-
-      <section className="mt-8 flex-1">
-        {grouped.length === 0 ? (
-          <p>全問正解。</p>
-        ) : (
-          <>
-            <h2 className="mb-2 font-bold">取り違えたもの</h2>
-            <ul className="divide-y divide-line">
-              {grouped.sort((x, y) => y.n - x.n).map((w) => (
-                <li key={`${w.a}${w.g}`} className="flex justify-between py-2.5">
-                  <span>
-                    <b className="font-num">{text(w.a)}</b> を <b className="font-num">{text(w.g)}</b> と答えた
-                  </span>
-                  <span className="text-sub">{w.n}回</span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-3 text-sm text-sub">次の10問では、間違えたものが多めに出ます。</p>
-          </>
-        )}
-      </section>
-
-      <div className="mt-6 space-y-2">
-        {canGoUp && (
-          <Link
-            href={`/play/?mode=${mode}&level=${level + 1}`}
-            replace
-            className="block rounded-lg bg-ink py-4 text-center text-lg font-bold text-card"
-          >
-            Lv.{level + 2} に進む
-          </Link>
-        )}
-        <button
-          type="button"
-          onClick={onAgain}
-          className={`w-full rounded-lg py-4 text-lg font-bold ${canGoUp ? 'bg-card ring-1 ring-line' : 'bg-ink text-card'}`}
-        >
-          もう10問
-        </button>
-        <Link href="/" className="block py-3 text-center font-bold text-sub">
-          一覧に戻る
-        </Link>
-      </div>
-    </main>
   )
 }

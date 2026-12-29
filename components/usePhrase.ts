@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type Phrase, play, stop } from '@/lib/audio'
+import { type Phrase, latency, play, stop } from '@/lib/audio'
 
 /** 再生と、いま鳴っている番号(step)の追跡。画面を離れたら止める */
 export function usePhrase() {
@@ -34,9 +34,10 @@ export function usePhrase() {
       setStep(marks[0])
       await play(merged)
       clear()
+      const late = latency() * 1000
       timers.current = [
-        ...marks.slice(1).map((m) => setTimeout(() => setStep(m), m.at * 1000 + 50)),
-        setTimeout(() => setStep(null), merged.length * 1000 + 50),
+        ...marks.slice(1).map((m) => setTimeout(() => setStep(m), m.at * 1000 + late)),
+        setTimeout(() => setStep(null), merged.length * 1000 + late),
       ]
     },
     [clear],

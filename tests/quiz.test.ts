@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { type Attempt, LEVELS, PROGRESSIONS, nextItem, nextProgression, weightOf } from '../lib/quiz'
-import { confusions, isCleared, itemAccuracy, lastDays, levelAccuracy, recommend } from '../lib/stats'
+import { type Attempt, LEVELS, PATH, PROGRESSIONS, keyCandidates, nextItem, nextKeyProgression, nextProgression, weightOf } from '../lib/quiz'
+import { newBand, bandPhrase } from '../lib/audio'
+import { SEMIS, chordPcs, type ChordId } from '../lib/theory'
+import { confusions, isCleared, itemAccuracy, lastDays, levelAccuracy, recommend, remaining, speed } from '../lib/stats'
 
 const at = (a: string, g: string, over: Partial<Attempt> = {}): Attempt => ({ t: 0, mode: 'chord', level: 0, a, g, ...over })
 const many = (n: number, x: Attempt) => Array.from({ length: n }, () => x)
@@ -29,7 +31,7 @@ describe('出題', () => {
     expect(recent.some((x, i) => i > 1 && x === recent[i - 1] && x === recent[i - 2])).toBe(false)
   })
   it('進行はレベルの範囲内の4つで、直前と同じものは出ない', () => {
-    for (const lv of LEVELS.prog) {
+    for (const lv of [...LEVELS.prog, ...LEVELS.flow]) {
       let prev: string[] | null = null
       for (let i = 0; i < 500; i++) {
         const p: string[] = nextProgression(lv, [], prev)
@@ -60,22 +62,81 @@ describe('成績', () => {
   })
 })
 
+describe('1探し', () => {
+  it('どのキーの進行か一つに決まり、6mで始まりも終わりもしない', () => {
+    const scale = Object.values(SEMIS)
+    for (const level of [0, 1]) {
+      let prev: string[] | null = null
+      for (let i = 0; i < 300; i++) {
+        const p: string[] = nextKeyProgression(level, prev)
+        const pcs = p.flatMap((c) => chordPcs(0, c as ChordId))
+        const keys = Array.from({ length: 12 }, (_, k) => k).filter((k) => pcs.every((x) => scale.includes((x - k + 12) % 12)))
+        expect(keys).toEqual([0])
+        expect(p).toContain('1')
+        expect([p[0], p[3]]).not.toContain('6m')
+        if (level === 0) expect(p[3]).toBe('1')
+        prev = p
+      }
+    }
+  })
+  it('候補に1が必ず1つ、重複なし', () => {
+    for (let i = 0; i < 100; i++) {
+      const a = keyCandidates(0)
+      const b = keyCandidates(1)
+      expect([a.length, new Set(a).size, a.filter((x) => x === 1).length]).toEqual([3, 3, 1])
+      expect([b.length, new Set(b).size, b.filter((x) => x === 1).length]).toEqual([5, 5, 1])
+    }
+  })
+  it('1探しの成績はコードの成績に混ざらない', () => {
+    const log = many(5, at('1', '5', { mode: 'key' }))
+    expect(itemAccuracy(log, 'chord', '1')).toBeNull()
+    expect(weightOf('1', 'chord', log)).toBe(weightOf('1', 'chord', []))
+  })
+})
+
+describe('流しの伴奏', () => {
+  it('どの弾き方でも、各小節の音はそのコードの音だけ。最低音は根音', () => {
+    const ids: ChordId[] = ['4', '3', '6m', '5m']
+    for (const style of ['block', 'arp', 'strum'] as const) {
+      const p = bandPhrase(5, ids, true, 120, { ...newBand(), style }, true)
+      expect(p.steps).toEqual([0, 2, 4, 6, 8, 10, 12, 14])
+      p.steps.forEach((t, bar) => {
+        const pcs = chordPcs(5, ids[bar % 4], true)
+        const ns = p.notes.filter((n) => n.at >= t && n.at < t + 2 && (!n.inst || n.inst === 'lead')).map((n) => n.midi)
+        expect(new Set(ns.map((n) => n % 12))).toEqual(new Set(pcs))
+        expect(Math.min(...ns) % 12).toBe(pcs[0])
+      })
+    }
+  })
+})
+
 describe('おまかせ', () => {
   const now = new Date(2026, 0, 3, 9).getTime()
   const clear = (mode: Attempt['mode'], level: number, t = 0) => many(20, at('1', '1', { mode, level, t }))
-  it('はじめてはコード Lv.1、コードをやった日は単音へ回る', () => {
-    expect(recommend([], now)).toEqual({ mode: 'chord', level: 0 })
-    expect(recommend(many(10, at('1', '1', { t: now })), now)).toEqual({ mode: 'note', level: 0 })
+  it('道のりの先頭から。今日やったら隣のものと交互', () => {
+    expect(recommend([], now)).toEqual({ mode: 'note', level: 0 })
+    expect(recommend(many(10, at('1', '5', { mode: 'note', t: now })), now)).toEqual({ mode: 'chord', level: 0 })
   })
   it('卒業は20回答以上かつ8割以上', () => {
     expect(isCleared(many(19, at('1', '1')), 'chord', 0)).toBe(false)
     expect(isCleared([...many(16, at('1', '1')), ...many(4, at('1', '4'))], 'chord', 0)).toBe(true)
     expect(isCleared([...many(15, at('1', '1')), ...many(5, at('1', '4'))], 'chord', 0)).toBe(false)
   })
-  it('卒業したら次のレベルへ。進行はコード Lv.2 のあとから出る', () => {
-    expect(recommend(clear('chord', 0), now)).toEqual({ mode: 'chord', level: 1 })
-    const today = [...many(10, at('1', '4', { t: now, level: 2 })), ...many(10, at('1', '4', { t: now, mode: 'note' }))]
-    expect(recommend(today, now).mode).not.toBe('prog')
-    expect(recommend([...clear('chord', 0), ...clear('chord', 1), ...today], now)).toEqual({ mode: 'prog', level: 0 })
+  it('順に卒業すると最後まで進める', () => {
+    let log: Attempt[] = []
+    for (const step of PATH) {
+      expect(recommend(log, now)).toEqual(step)
+      log = [...log, ...clear(step.mode, step.level)]
+    }
+    expect(remaining(log)).toEqual([])
+    expect(recommend(log, now)).toEqual({ mode: 'flow', level: 3 })
+  })
+  it('道のりのレベルはすべて実在する', () => {
+    expect(PATH.every((p) => LEVELS[p.mode][p.level])).toBe(true)
+  })
+  it('速さは正解だけの中央値', () => {
+    expect(speed(many(4, at('1', '1', { ms: 900 })), 'chord')).toBeNull()
+    expect(speed([...many(5, at('1', '1', { ms: 900 })), ...many(9, at('1', '4', { ms: 100 }))], 'chord')).toEqual({ now: 0.9, before: null })
+    expect(speed([...many(30, at('1', '1', { ms: 3000 })), ...many(30, at('1', '1', { ms: 800 }))], 'chord')).toEqual({ now: 0.8, before: 3 })
   })
 })

@@ -1,6 +1,8 @@
-import { type ChordId, type Degree, CHORDS, chordText } from './theory'
+import { type ChordId, type Degree, CHORDS, chordPcs, chordText } from './theory'
 
-export type Mode = 'note' | 'chord' | 'prog'
+/** key=キーを教わらずに1を探す / flow=止まらない演奏に番号をつける */
+export type Mode = 'note' | 'chord' | 'prog' | 'key' | 'flow'
+export const MODES: Mode[] = ['note', 'chord', 'prog', 'key', 'flow']
 export type Item = string // 単音は '1'〜'7'、コードは ChordId
 
 export interface Level {
@@ -9,9 +11,15 @@ export interface Level {
   seventh?: boolean
   /** 単音を上下のオクターブにも散らす */
   wide?: boolean
+  /** 流しの速さ */
+  bpm?: number
+  /** 流しで、コードの上にメロディを重ねる */
+  lead?: boolean
 }
 
-export const MODE_LABEL: Record<Mode, string> = { note: '単音', chord: 'コード', prog: '進行' }
+export const MODE_LABEL: Record<Mode, string> = { note: '単音', chord: 'コード', prog: '進行', key: '1探し', flow: '流し' }
+
+export const roundOf = (mode: Mode) => (mode === 'flow' ? 5 : 10)
 
 const SIX: ChordId[] = ['1', '2m', '3m', '4', '5', '6m']
 
@@ -36,7 +44,30 @@ export const LEVELS: Record<Mode, Level[]> = {
     { pool: SIX, title: '7thの響き', seventh: true },
     { pool: [...SIX, '2', '3', '4m', '5m'], title: '借りてきたコード入り' },
   ],
+  key: [
+    { pool: ['1', '4', '5', '6m'], title: '最後に1へ帰る' },
+    { pool: SIX, title: '1の場所はバラバラ' },
+  ],
+  flow: [
+    { pool: ['1', '4', '5', '6m'], title: '4つで、ゆっくり', bpm: 84 },
+    { pool: SIX, title: '主要6コード', bpm: 92 },
+    { pool: SIX, title: 'メロディと7thつき', bpm: 100, seventh: true, lead: true },
+    { pool: [...SIX, '2', '3', '4m', '5m'], title: '借りてきたコード入り', bpm: 100, lead: true },
+  ],
 }
+
+/**
+ * 「曲を聴くと数字が浮かぶ」までの道のり。
+ * コードを増やす前に、少ないコードのまま流しまで一度通す。
+ */
+export const PATH: { mode: Mode; level: number }[] = (
+  [
+    ['note', 0], ['chord', 0], ['note', 1], ['chord', 1], ['prog', 0], ['key', 0], ['flow', 0],
+    ['note', 2], ['chord', 2], ['prog', 1], ['key', 1], ['flow', 1],
+    ['chord', 4], ['prog', 2], ['flow', 2],
+    ['chord', 5], ['prog', 3], ['flow', 3],
+  ] as [Mode, number][]
+).map(([mode, level]) => ({ mode, level }))
 
 export const itemText = (mode: Mode, item: Item, seventh = false) =>
   mode === 'note' ? item : chordText(item as ChordId, seventh)
@@ -80,11 +111,15 @@ export interface Attempt {
   a: Item
   /** 自分の答え */
   g: Item
+  /** 問題が鳴ってから答えるまで (ms)。単音とコードだけ */
+  ms?: number
 }
 
 type Rand = () => number
 
-const isSameEar = (mode: Mode, other: Mode) => (mode === 'note') === (other === 'note')
+/** 成績を混ぜてよい範囲。1探しの答えは番号の聴き分けではないので分ける */
+export type Ear = 'note' | 'chord' | 'key'
+export const earOf = (mode: Mode): Ear => (mode === 'note' || mode === 'key' ? mode : 'chord')
 
 /** 直近の正答率が低いものほど重くする。未出題のものは中くらい */
 export function weightOf(item: Item, mode: Mode, attempts: Attempt[]): number {
@@ -92,7 +127,7 @@ export function weightOf(item: Item, mode: Mode, attempts: Attempt[]): number {
   let ok = 0
   for (let i = attempts.length - 1; i >= 0 && n < 20; i--) {
     const x = attempts[i]
-    if (x.a !== item || !isSameEar(mode, x.mode)) continue
+    if (x.a !== item || earOf(mode) !== earOf(x.mode)) continue
     n++
     if (x.g === x.a) ok++
   }
@@ -131,4 +166,26 @@ export function nextProgression(level: Level, attempts: Attempt[], previous: Ite
     }
     if (!same(out)) return out
   }
+}
+
+/**
+ * 1探しの進行。どの音が1か理屈でも一つに決まるものだけ出す。
+ * - 4度と7度の音が両方あれば、キーは一つに絞れる
+ * - 6m で始まる・終わると、6m を家と感じても間違いとは言えない
+ */
+export function nextKeyProgression(level: number, previous: Item[] | null, rand: Rand = Math.random): Item[] {
+  for (;;) {
+    const p = nextProgression(LEVELS.key[level], [], previous, rand)
+    const pcs = p.flatMap((c) => chordPcs(0, c as ChordId))
+    const decided = p.includes('1') && pcs.includes(5) && pcs.includes(11)
+    if (decided && p[0] !== '6m' && p[3] !== '6m' && (level > 0 || p[3] === '1')) return p
+  }
+}
+
+/** 1の候補。正解の1と、まぎらわしい音を混ぜて並べる */
+export function keyCandidates(level: number, rand: Rand = Math.random): Degree[] {
+  const shuffle = (xs: Degree[]) =>
+    xs.map((x) => [rand(), x] as const).sort((a, b) => a[0] - b[0]).map(([, x]) => x)
+  const decoys = shuffle(level === 0 ? [2, 4, 5] : [2, 3, 4, 5]).slice(0, level === 0 ? 2 : 4)
+  return shuffle([1, ...decoys])
 }

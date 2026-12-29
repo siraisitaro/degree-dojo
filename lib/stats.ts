@@ -1,4 +1,4 @@
-import { type Attempt, type Item, type Mode, LEVELS } from './quiz'
+import { type Attempt, type Ear, type Item, type Mode, PATH, earOf } from './quiz'
 
 export const dayKey = (t: number) => {
   const d = new Date(t)
@@ -21,8 +21,7 @@ export function levelAccuracy(attempts: Attempt[], mode: Mode, level: number, re
   return xs.length === 0 ? null : { n: xs.length, rate: xs.filter((a) => a.a === a.g).length / xs.length }
 }
 
-export type Ear = 'note' | 'chord'
-const inEar = (ear: Ear) => (a: Attempt) => (ear === 'note') === (a.mode === 'note')
+const inEar = (ear: Ear) => (a: Attempt) => earOf(a.mode) === ear
 
 export function itemAccuracy(attempts: Attempt[], ear: Ear, item: Item, recent = 30) {
   const xs = attempts.filter((a) => inEar(ear)(a) && a.a === item).slice(-recent)
@@ -48,17 +47,24 @@ export const isCleared = (attempts: Attempt[], mode: Mode, level: number) => {
   return acc !== null && acc.n >= 20 && acc.rate >= 0.8
 }
 
-/** その種類で、まだ卒業していない最初のレベル */
-export function nextLevel(attempts: Attempt[], mode: Mode): number {
-  const i = LEVELS[mode].findIndex((_, lv) => !isCleared(attempts, mode, lv))
-  return i === -1 ? LEVELS[mode].length - 1 : i
+/** 道のりのうち、まだ卒業していないもの */
+export const remaining = (attempts: Attempt[]) => PATH.filter((p) => !isCleared(attempts, p.mode, p.level))
+
+/** おまかせ。道のりの先頭2つのうち、今日の回答が少ないほう。全部終わったら最後の流し */
+export function recommend(attempts: Attempt[], now = Date.now()): { mode: Mode; level: number } {
+  const today = attempts.filter((a) => dayKey(a.t) === dayKey(now))
+  const done = (p: { mode: Mode; level: number }) =>
+    today.filter((a) => a.mode === p.mode && a.level === p.level).length
+  const [first, second] = remaining(attempts)
+  if (!first) return PATH[PATH.length - 1]
+  return second && done(second) < done(first) ? second : first
 }
 
-/** おまかせ。今日いちばん手薄な種類を選ぶ。進行はコード Lv.2 を卒業してから混ぜる */
-export function recommend(attempts: Attempt[], now = Date.now()): { mode: Mode; level: number } {
-  const modes: Mode[] = isCleared(attempts, 'chord', 1) ? ['chord', 'note', 'prog'] : ['chord', 'note']
-  const today = attempts.filter((a) => dayKey(a.t) === dayKey(now))
-  const questions = (m: Mode) => today.filter((a) => a.mode === m).length / (m === 'prog' ? 4 : 1)
-  const mode = modes.reduce((best, m) => (questions(m) < questions(best) ? m : best))
-  return { mode, level: nextLevel(attempts, mode) }
+const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]
+
+/** 正解したときの、答えるまでの時間の中央値（秒）。前半は最初の30問、いまは直近の30問 */
+export function speed(attempts: Attempt[], ear: Ear) {
+  const ms = attempts.filter((a) => inEar(ear)(a) && a.a === a.g && a.ms !== undefined).map((a) => a.ms!)
+  if (ms.length < 5) return null
+  return { now: median(ms.slice(-30)) / 1000, before: ms.length >= 60 ? median(ms.slice(0, 30)) / 1000 : null }
 }

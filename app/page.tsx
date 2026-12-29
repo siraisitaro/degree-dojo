@@ -6,14 +6,16 @@ import Nav from '@/components/Nav'
 import Num from '@/components/Num'
 import Segmented from '@/components/Segmented'
 import { FN_FILL, fnOf } from '@/components/colors'
-import { type Mode, LEVELS, MODE_LABEL } from '@/lib/quiz'
-import { isCleared, lastDays, levelAccuracy, recommend } from '@/lib/stats'
+import { type Mode, LEVELS, MODES, MODE_LABEL, PATH } from '@/lib/quiz'
+import { isCleared, lastDays, levelAccuracy, recommend, remaining } from '@/lib/stats'
 import { type Settings, type Store, DEFAULT_SETTINGS, load, updateSettings } from '@/lib/storage'
 
 const HINT: Record<Mode, string> = {
   note: 'キーを聴いて、1つの音が何番目かを当てる。',
   chord: 'キーを聴いて、1つのコードが何番かを当てる。',
   prog: '4つのコードを聴いて、番号を順番に並べる。',
+  key: 'キーを教わらずに進行を聴いて、1の音を探す。',
+  flow: '止まらない演奏を聴きながら、番号をつけていく。',
 }
 
 export default function Home() {
@@ -26,6 +28,7 @@ export default function Home() {
   const today = lastDays(attempts, 1)[0].count
   const last = Math.min(settings.lastLevel[mode], LEVELS[mode].length - 1)
   const rec = recommend(attempts)
+  const left = remaining(attempts)
 
   return (
     <main className="px-4 pb-28 pt-6">
@@ -36,19 +39,39 @@ export default function Home() {
 
       <Link
         href={`/play/?mode=${rec.mode}&level=${rec.level}`}
-        className="mb-7 block rounded-lg bg-ink px-4 py-4 text-card"
+        className="block rounded-lg bg-ink px-4 py-4 text-card"
       >
-        <span className="block text-lg font-bold">おまかせで10問</span>
+        <span className="block text-lg font-bold">おまかせで練習</span>
         <span className="text-sm opacity-80">
           {MODE_LABEL[rec.mode]} Lv.{rec.level + 1} {LEVELS[rec.mode][rec.level].title}
         </span>
       </Link>
 
+      <section className="mb-8 mt-4">
+        <h2 className="flex items-baseline justify-between gap-2 text-sm">
+          <b>曲を聴くと数字が浮かぶまで</b>
+          <span className="text-sub">
+            {PATH.length - left.length}/{PATH.length} 卒業
+          </span>
+        </h2>
+        <ol className="mt-2 flex gap-1" aria-hidden>
+          {PATH.map((p) => {
+            const now = p.mode === rec.mode && p.level === rec.level
+            return (
+              <li
+                key={`${p.mode}${p.level}`}
+                className={`h-2.5 flex-1 rounded-sm ${left.includes(p) ? (now ? 'bg-ink' : 'bg-line') : 'bg-fnT'}`}
+              />
+            )
+          })}
+        </ol>
+      </section>
+
       <h2 className="mb-2 text-sm font-bold">自分で選ぶ</h2>
       <Segmented
         label="練習の種類"
         value={mode}
-        options={(Object.keys(LEVELS) as Mode[]).map((m) => [m, MODE_LABEL[m]])}
+        options={MODES.map((m) => [m, MODE_LABEL[m]])}
         onChange={(m) => set({ lastMode: m })}
       />
       <p className="mb-4 mt-3 text-sm text-sub">{HINT[mode]}</p>

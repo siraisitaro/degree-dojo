@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tempo: 'normal',
   autoNext: true,
   lastMode: 'chord',
-  lastLevel: { note: 0, chord: 0, prog: 0 },
+  lastLevel: { note: 0, chord: 0, prog: 0, key: 0, flow: 0 },
 }
 
 export function load(): Store {
@@ -36,7 +36,11 @@ export function load(): Store {
     if (!raw) return empty
     return {
       attempts: Array.isArray(raw.attempts) ? raw.attempts : [],
-      settings: { ...DEFAULT_SETTINGS, ...raw.settings },
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...raw.settings,
+        lastLevel: { ...DEFAULT_SETTINGS.lastLevel, ...raw.settings?.lastLevel },
+      },
     }
   } catch {
     return empty
