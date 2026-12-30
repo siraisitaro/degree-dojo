@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Attempt, EXPERIMENTS, LEVELS, PATH, PROGRESSIONS, keyCandidates, nextItem, nextKeyProgression, nextProgression, weightOf } from '../lib/quiz'
+import { type Attempt, CUSTOM, EXPERIMENTS, LEVELS, PATH, PROGRESSIONS, customLevel, keyCandidates, nextItem, nextKey, nextKeyProgression, nextProgression, weightOf } from '../lib/quiz'
 import { newBand, bandPhrase } from '../lib/audio'
 import { SEMIS, chordPcs, type ChordId } from '../lib/theory'
 import { confusions, isCleared, itemAccuracy, lastDays, levelAccuracy, recommend, remaining, speed } from '../lib/stats'
@@ -39,6 +39,35 @@ describe('出題', () => {
         expect(new Set(used.map(String)).size).toBe(10)
       }
     }
+  })
+  it('番号を3つに絞って何百問続けても、出し尽くして止まらない', () => {
+    const lv = customLevel('prog', ['1', '6m', '3m'], false)!
+    const used: string[][] = []
+    for (let i = 0; i < 600; i++) used.push(nextProgression(lv, [], used))
+    expect(used.some((p, i) => used.slice(Math.max(0, i - 12), i).some((u) => `${u}` === `${p}`))).toBe(false)
+    const long: string[][] = []
+    for (let i = 0; i < 600; i++) long.push(nextProgression(LEVELS.prog[0], [], long))
+    expect(long).toHaveLength(600)
+  })
+  it('自分で選んだ番号だけが出る。足りない・知らない番号では始めない', () => {
+    const lv = customLevel('chord', ['6m', '1', 'x'], true)!
+    expect(lv).toMatchObject({ pool: ['1', '6m'], seventh: true })
+    const recent: string[] = []
+    for (let i = 0; i < 300; i++) recent.push(nextItem('chord', lv, [], recent))
+    expect(new Set(recent)).toEqual(new Set(['1', '6m']))
+    expect(customLevel('chord', ['1'], false)).toBeNull()
+    expect(customLevel('prog', ['1', '6m'], false)).toBeNull()
+    expect(customLevel('key', ['1', '4', '5'], false)).toBeNull()
+  })
+  it('キーは選んだものだけ。2つ以上なら続けて同じにならない', () => {
+    let prev: number | null = null
+    for (let i = 0; i < 200; i++) {
+      const k = nextKey([2, 7, 9], prev)
+      expect([2, 7, 9]).toContain(k)
+      expect(k).not.toBe(prev)
+      prev = k
+    }
+    expect(nextKey([7], 7)).toBe(7)
   })
   it('実験は、ちょうど1つだけ違う', () => {
     for (const e of EXPERIMENTS) expect(e.before.filter((c, i) => c !== e.after[i])).toHaveLength(1)
@@ -121,6 +150,7 @@ describe('おまかせ', () => {
   })
   it('卒業は20回答以上かつ8割以上', () => {
     expect(isCleared(many(19, at('1', '1')), 'chord', 0)).toBe(false)
+    expect(isCleared(many(40, at('1', '1', { level: CUSTOM })), 'chord', CUSTOM)).toBe(false)
     expect(isCleared([...many(16, at('1', '1')), ...many(4, at('1', '4'))], 'chord', 0)).toBe(true)
     expect(isCleared([...many(15, at('1', '1')), ...many(5, at('1', '4'))], 'chord', 0)).toBe(false)
   })

@@ -1,4 +1,4 @@
-import { type Attempt, type Ear, type Item, type Mode, PATH, earOf } from './quiz'
+import { type Attempt, type Ear, type Item, type Mode, CUSTOM, PATH, earOf } from './quiz'
 
 export const dayKey = (t: number) => {
   const d = new Date(t)
@@ -43,6 +43,7 @@ export function confusions(attempts: Attempt[], ear: Ear, recent = 300) {
 
 /** 20回答以上で正答率8割なら卒業とみなす */
 export const isCleared = (attempts: Attempt[], mode: Mode, level: number) => {
+  if (level === CUSTOM) return false
   const acc = levelAccuracy(attempts, mode, level)
   return acc !== null && acc.n >= 20 && acc.rate >= 0.8
 }

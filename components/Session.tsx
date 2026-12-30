@@ -1,18 +1,18 @@
 'use client'
 
-import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   type Band, BEAT, bandPhrase, bassPhrase, cadencePhrase, homePhrase, newBand, notePhrase, questionPhrase, resolvePhrase,
 } from '@/lib/audio'
 import {
-  type Attempt, type Item, type Mode,
-  LEVELS, MODE_LABEL, findProgression, itemDegree, itemText, nextItem, nextProgression, roundOf,
+  type Attempt, type Item, type Level, type Mode,
+  findProgression, itemDegree, itemText, nextItem, nextKey, nextProgression,
 } from '@/lib/quiz'
 import { type Settings, DEFAULT_SETTINGS, addAttempts, load, updateSettings } from '@/lib/storage'
 import { type ChordId, type Degree, KEYS, chordName, commonTones, noteName } from '@/lib/theory'
 import Num from './Num'
 import Result from './Result'
+import SessionHeader from './SessionHeader'
 import Stairs, { type Mark } from './Stairs'
 import StartScreen from './StartScreen'
 import { Main, Sub } from './buttons'
@@ -30,11 +30,10 @@ interface Question {
   band: Band
 }
 
-export default function Session({ mode, level }: { mode: Mode; level: number }) {
-  const lv = LEVELS[mode][level]
+export default function Session({ mode, level, lv }: { mode: Mode; level: number; lv: Level }) {
   const seventh = !!lv.seventh
   const size = mode === 'prog' || mode === 'flow' ? 4 : 1
-  const round = roundOf(mode)
+  const [round, setRound] = useState(DEFAULT_SETTINGS.count)
 
   const [q, setQ] = useState<Question | null>(null)
   const [given, setGiven] = useState<Item[]>([])
@@ -45,6 +44,8 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
   const attempts = useRef<Attempt[]>([])
   const recent = useRef<Item[]>([])
   const used = useRef<Item[][]>([])
+  const asked = useRef(0)
+  const [auto, setAuto] = useState(false)
   const { step, run, halt } = usePhrase()
 
   const beat = () => BEAT[settings.current.tempo]
@@ -79,12 +80,10 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
 
   const next = useCallback(
     (prev: Question | null) => {
-      const { keyMode } = settings.current
-      const randomKey = () => {
-        const k = Math.floor(Math.random() * 11)
-        return prev && k >= prev.key ? k + 1 : k
-      }
-      const key = keyMode === 'fixed' ? 0 : keyMode === 'session' && prev ? prev.key : randomKey()
+      const { keyMode, keys } = settings.current
+      const stay = prev && keyMode === 'session' && asked.current % 10 !== 0
+      const key = stay ? prev.key : nextKey(keys, prev && prev.key)
+      asked.current++
       const items =
         size === 4
           ? nextProgression(lv, attempts.current, used.current)
@@ -106,6 +105,8 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
     settings.current = updateSettings({ lastMode: mode, lastLevel: { ...s.settings.lastLevel, [mode]: level } })
     attempts.current = s.attempts
     recent.current = []
+    asked.current = 0
+    setRound(settings.current.count)
     // 直前の回の最後とも重ならないようにする
     used.current = used.current.slice(-1)
     setResults([])
@@ -115,15 +116,15 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
 
   useAutoStart(begin)
 
-  const advance = () => {
-    if (results.length >= round) {
-      halt()
-      setFinished(true)
-    } else next(q)
+  const last = round > 0 && results.length >= round
+  const end = () => {
+    setAuto(false)
+    halt()
+    setFinished(true)
   }
+  const advance = () => (last ? end() : next(q))
 
   // 正解したら自動で次へ。聴き直しなど何か操作したら、じっくり聴きたい合図とみなして止める
-  const [auto, setAuto] = useState(false)
   const advanceRef = useRef(advance)
   useEffect(() => {
     advanceRef.current = advance
@@ -182,13 +183,15 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
     setGiven(answer)
   }
 
-  if (!q) return <StartScreen mode={mode} level={level} onStart={begin} />
+  if (!q) return <StartScreen mode={mode} level={level} lv={lv} onStart={begin} />
 
   if (finished) {
     return (
       <Result
         mode={mode}
         level={level}
+        lv={lv}
+        round={round}
         score={results.filter((r) => r.q.items.every((a, i) => a === r.given[i])).length}
         total={results.length}
         pairs={results.flatMap((r) => r.q.items.map((a, i) => ({ a, g: r.given[i], ms: r.ms })))}
@@ -209,17 +212,7 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
 
   return (
     <main className="flex min-h-dvh flex-col px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
-      <header className="flex items-center justify-between">
-        <Link href="/" className="-ml-2 flex min-h-11 items-center px-2 font-bold text-sub">
-          やめる
-        </Link>
-        <p className="text-sm font-bold">
-          {MODE_LABEL[mode]} Lv.{level + 1}
-        </p>
-        <p className="font-num font-bold" aria-label={`${round}問中 ${count}問目`}>
-          {count}/{round}
-        </p>
-      </header>
+      <SessionHeader mode={mode} level={level} count={count} round={round} onEnd={results.length > 0 ? end : undefined} />
 
       <section className="flex flex-1 flex-col items-center justify-center gap-3 py-2 text-center" aria-live="polite">
         {listeningKey ? (
@@ -320,7 +313,7 @@ export default function Session({ mode, level }: { mode: Mode; level: number }) 
 
       <div className="sticky bottom-0 mt-2 flex h-[4.5rem] gap-2 bg-ground py-2">
         {checked ? (
-          <Main onClick={hear(advance)}>{results.length >= round ? '結果を見る' : '次の問題'}</Main>
+          <Main onClick={hear(advance)}>{last ? '結果を見る' : '次の問題'}</Main>
         ) : size === 4 ? (
           <>
             <button

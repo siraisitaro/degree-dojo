@@ -4,9 +4,11 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import Nav from '@/components/Nav'
 import Num from '@/components/Num'
+import PracticeSettings from '@/components/PracticeSettings'
+import CustomLevel from '@/components/CustomLevel'
 import Segmented from '@/components/Segmented'
 import { FN_FILL, fnOf } from '@/components/colors'
-import { type Mode, LEVELS, MODES, MODE_LABEL, PATH } from '@/lib/quiz'
+import { type Mode, LEVELS, MODES, MODE_LABEL, PATH, levelName } from '@/lib/quiz'
 import { isCleared, lastDays, levelAccuracy, recommend, remaining } from '@/lib/stats'
 import { type Settings, type Store, DEFAULT_SETTINGS, load, updateSettings } from '@/lib/storage'
 
@@ -26,7 +28,7 @@ export default function Home() {
   const mode = settings.lastMode
   const set = (patch: Partial<Settings>) => setStore({ attempts, settings: updateSettings(patch) })
   const today = lastDays(attempts, 1)[0].count
-  const last = Math.min(settings.lastLevel[mode], LEVELS[mode].length - 1)
+  const last = settings.lastLevel[mode]
   const rec = recommend(attempts)
   const left = remaining(attempts)
 
@@ -43,11 +45,13 @@ export default function Home() {
       >
         <span className="block text-lg font-bold">おまかせで練習</span>
         <span className="text-sm opacity-80">
-          {MODE_LABEL[rec.mode]} Lv.{rec.level + 1} {LEVELS[rec.mode][rec.level].title}
+          {levelName(rec.mode, rec.level)} {LEVELS[rec.mode][rec.level].title}
         </span>
       </Link>
 
-      <section className="mb-8 mt-4">
+      <PracticeSettings settings={settings} onChange={set} />
+
+      <section className="mb-8 mt-5">
         <h2 className="flex items-baseline justify-between gap-2 text-sm">
           <b>曲を聴くと数字が浮かぶまで</b>
           <span className="text-sub">
@@ -106,37 +110,13 @@ export default function Home() {
             </li>
           )
         })}
+        {mode !== 'key' && (
+          <li>
+            <CustomLevel mode={mode} custom={settings.custom} current={last < 0} onChange={(custom) => set({ custom })} />
+          </li>
+        )}
       </ul>
 
-      <section className="mt-8 space-y-4">
-        <div>
-          <h2 className="mb-2 text-sm font-bold">正解したあと</h2>
-          <Segmented
-            label="正解したあと"
-            value={settings.autoNext ? 'auto' : 'tap'}
-            options={[['auto', '自動で次へ'], ['tap', 'タップで次へ']]}
-            onChange={(v) => set({ autoNext: v === 'auto' })}
-          />
-        </div>
-        <div>
-          <h2 className="mb-2 text-sm font-bold">キー</h2>
-          <Segmented
-            label="キー"
-            value={settings.keyMode}
-            options={[['fixed', 'いつもC'], ['session', '10問ごと'], ['every', '毎問変える']]}
-            onChange={(keyMode) => set({ keyMode })}
-          />
-        </div>
-        <div>
-          <h2 className="mb-2 text-sm font-bold">速さ</h2>
-          <Segmented
-            label="速さ"
-            value={settings.tempo}
-            options={[['slow', 'ゆっくり'], ['normal', 'ふつう'], ['fast', '速い']]}
-            onChange={(tempo) => set({ tempo })}
-          />
-        </div>
-      </section>
       <Nav />
     </main>
   )

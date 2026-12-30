@@ -1,13 +1,13 @@
 'use client'
 
-import Link from 'next/link'
 import { useCallback, useRef, useState } from 'react'
 import { BEAT, chordPhrase, rootPhrase } from '@/lib/audio'
-import { type Item, LEVELS, MODE_LABEL, itemText, keyCandidates, nextKeyProgression, roundOf } from '@/lib/quiz'
-import { addAttempts, load, updateSettings } from '@/lib/storage'
+import { type Item, type Level, itemText, keyCandidates, nextKey, nextKeyProgression } from '@/lib/quiz'
+import { ALL_KEYS, DEFAULT_SETTINGS, addAttempts, load, updateSettings } from '@/lib/storage'
 import { type ChordId, type Degree, KEYS, chordName, voiceAll } from '@/lib/theory'
 import Num from './Num'
 import Result from './Result'
+import SessionHeader from './SessionHeader'
 import StartScreen from './StartScreen'
 import { Main, Sub } from './buttons'
 import { FN_FILL, fnOf } from './colors'
@@ -24,7 +24,7 @@ interface Question {
 }
 
 /** キーを教えずに進行を鳴らし、どの音が1かを耳で選ぶ */
-export default function KeySession({ level }: { level: number }) {
+export default function KeySession({ level, lv }: { level: number; lv: Level }) {
   const [q, setQ] = useState<Question | null>(null)
   const [picked, setPicked] = useState<Degree | null>(null)
   const [checked, setChecked] = useState(false)
@@ -34,7 +34,7 @@ export default function KeySession({ level }: { level: number }) {
   // Lv.1 で条件に合う進行は10通りしかないので、避けるのは直近5問まで
   const used = useRef<Item[][]>([])
   const { step, run, halt } = usePhrase()
-  const round = roundOf('key')
+  const [round, setRound] = useState(DEFAULT_SETTINGS.count)
 
   const progression = (question: Question) => chordPhrase(voiceAll(question.key, question.items as ChordId[]), beat.current)
   const root = (question: Question, d: Degree) => rootPhrase(question.key, d, beat.current)
@@ -49,11 +49,11 @@ export default function KeySession({ level }: { level: number }) {
 
   const next = useCallback(
     (prev: Question | null) => {
-      const k = Math.floor(Math.random() * 11)
       const items = nextKeyProgression(level, used.current)
       used.current = [...used.current, items].slice(-5)
       const question = {
-        key: prev && k >= prev.key ? k + 1 : k,
+        // キーが絞られていると1を覚えてしまうので、ここだけはいつも全部のキーから
+        key: nextKey(ALL_KEYS, prev && prev.key),
         items,
         candidates: keyCandidates(level),
       }
@@ -69,18 +69,21 @@ export default function KeySession({ level }: { level: number }) {
     const s = load().settings
     updateSettings({ lastMode: 'key', lastLevel: { ...s.lastLevel, key: level } })
     beat.current = BEAT[s.tempo]
+    setRound(s.count)
     setAnswers([])
     setFinished(false)
     next(null)
   }, [level, next])
   useAutoStart(begin)
 
-  if (!q) return <StartScreen mode="key" level={level} onStart={begin} />
+  if (!q) return <StartScreen mode="key" level={level} lv={lv} onStart={begin} />
   if (finished) {
     return (
       <Result
         mode="key"
         level={level}
+        lv={lv}
+        round={round}
         score={answers.filter((g) => g === '1').length}
         total={answers.length}
         pairs={answers.map((g) => ({ a: '1', g }))}
@@ -104,12 +107,12 @@ export default function KeySession({ level }: { level: number }) {
     compare()
   }
 
-  const advance = () => {
-    if (answers.length >= round) {
-      halt()
-      setFinished(true)
-    } else next(q)
+  const last = round > 0 && answers.length >= round
+  const end = () => {
+    halt()
+    setFinished(true)
   }
+  const advance = () => (last ? end() : next(q))
 
   const count = checked ? answers.length : answers.length + 1
   const right = picked === 1
@@ -117,17 +120,7 @@ export default function KeySession({ level }: { level: number }) {
 
   return (
     <main className="flex min-h-dvh flex-col px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
-      <header className="flex items-center justify-between">
-        <Link href="/" className="-ml-2 flex min-h-11 items-center px-2 font-bold text-sub">
-          やめる
-        </Link>
-        <p className="text-sm font-bold">
-          {MODE_LABEL.key} Lv.{level + 1}
-        </p>
-        <p className="font-num font-bold" aria-label={`${round}問中 ${count}問目`}>
-          {count}/{round}
-        </p>
-      </header>
+      <SessionHeader mode="key" level={level} count={count} round={round} onEnd={answers.length > 0 ? end : undefined} />
 
       <section className="flex flex-1 flex-col items-center justify-center gap-4 text-center" aria-live="polite">
         <p className="text-lg font-bold">
@@ -193,7 +186,7 @@ export default function KeySession({ level }: { level: number }) {
 
       <div className="sticky bottom-0 mt-2 flex h-[4.5rem] gap-2 bg-ground py-2">
         {checked ? (
-          <Main onClick={advance}>{answers.length >= round ? '結果を見る' : '次の問題'}</Main>
+          <Main onClick={advance}>{last ? '結果を見る' : '次の問題'}</Main>
         ) : (
           <Main disabled={picked === null} onClick={check}>
             これが1

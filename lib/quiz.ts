@@ -1,4 +1,4 @@
-import { type ChordId, type Degree, CHORDS, chordPcs, chordText } from './theory'
+import { type ChordId, type Degree, BORROWED, CHORDS, DEGREES, DIATONIC, chordPcs, chordText } from './theory'
 
 /** key=キーを教わらずに1を探す / flow=止まらない演奏に番号をつける */
 export type Mode = 'note' | 'chord' | 'prog' | 'key' | 'flow'
@@ -19,7 +19,8 @@ export interface Level {
 
 export const MODE_LABEL: Record<Mode, string> = { note: '単音', chord: 'コード', prog: '進行', key: '1探し', flow: '流し' }
 
-export const roundOf = (mode: Mode) => (mode === 'flow' ? 5 : 10)
+/** 1回の問題数。0 は、やめるまで続ける */
+export const COUNTS = [5, 10, 20, 50, 0]
 
 const SIX: ChordId[] = ['1', '2m', '3m', '4', '5', '6m']
 
@@ -54,6 +55,28 @@ export const LEVELS: Record<Mode, Level[]> = {
     { pool: SIX, title: 'メロディと7thつき', bpm: 100, seventh: true, lead: true },
     { pool: [...SIX, '2', '3', '4m', '5m'], title: '借りてきたコード入り', bpm: 100, lead: true },
   ],
+}
+
+/** 出る番号を自分で選んだときのレベル番号。卒業や道のりには数えない */
+export const CUSTOM = -1
+export const levelName = (mode: Mode, level: number) =>
+  level === CUSTOM ? `${MODE_LABEL[mode]} 自分で選ぶ` : `${MODE_LABEL[mode]} Lv.${level + 1}`
+
+/** 自分で選べる番号。1探しは、1が一つに決まる組み合わせが限られるので選べない */
+export const choices = (mode: Mode): Item[] =>
+  mode === 'key' ? [] : mode === 'note' ? DEGREES.map(String) : [...DIATONIC, ...BORROWED]
+/** 進行は、2つだけだと交互に並ぶしかなく問題にならない */
+export const minChoices = (mode: Mode) => (mode === 'prog' || mode === 'flow' ? 3 : 2)
+
+export function customLevel(mode: Mode, items: Item[], extra: boolean): Level | null {
+  const pool = choices(mode).filter((i) => items.includes(i))
+  if (pool.length < minChoices(mode)) return null
+  return {
+    pool,
+    title: pool.map((i) => itemText(mode, i, mode !== 'note' && extra)).join(' '),
+    ...(mode === 'note' ? { wide: extra } : { seventh: extra }),
+    ...(mode === 'flow' && { bpm: 92 }),
+  }
 }
 
 /**
@@ -159,9 +182,22 @@ export function nextItem(mode: Mode, level: Level, attempts: Attempt[], recent: 
   return pick(pool, pool.map((i) => weightOf(i, mode, attempts)), rand)
 }
 
-/** used に入っている進行は出さない。覚えた答えで正解できてしまうのを防ぐ */
+/** 選んだキーの中から、直前と違うものを。1つだけならずっと同じ */
+export function nextKey(keys: number[], prev: number | null, rand: Rand = Math.random): number {
+  const others = keys.filter((k) => k !== prev)
+  const from = others.length > 0 ? others : keys
+  return from[Math.floor(rand() * from.length)]
+}
+
+/**
+ * 最近出した進行（used の後ろのほう）は出さない。覚えた答えで正解できてしまうのを防ぐ。
+ * 番号が少ないと作れる進行も少ないので、避けるのは全体の半分まで。
+ */
 export function nextProgression(level: Level, attempts: Attempt[], used: Item[][], rand: Rand = Math.random): Item[] {
-  const same = (a: Item[]) => used.some((u) => u.join() === a.join())
+  const n = level.pool.length
+  const avoid = Math.min(50, Math.floor((n * (n - 1) ** 3) / 2))
+  const last = used.slice(-avoid).map((u) => u.join())
+  const same = (a: Item[]) => last.includes(a.join())
   const known = PROGRESSIONS.map((p) => p.chords as Item[]).filter(
     (c) => c.every((x) => level.pool.includes(x)) && !same(c),
   )

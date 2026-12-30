@@ -2,21 +2,23 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { type Item, type Mode, LEVELS, MODE_LABEL, itemText } from '@/lib/quiz'
+import { type Item, type Level, type Mode, itemText, levelName } from '@/lib/quiz'
 import { isCleared, recommend } from '@/lib/stats'
 import { load } from '@/lib/storage'
 
 interface Props {
   mode: Mode
   level: number
+  lv: Level
+  /** 1回の問題数。0 は、やめるまで */
+  round: number
   score: number
   total: number
   pairs: { a: Item; g: Item; ms?: number }[]
   onAgain: () => void
 }
 
-export default function Result({ mode, level, score, total, pairs, onAgain }: Props) {
-  const lv = LEVELS[mode][level]
+export default function Result({ mode, level, lv, round, score, total, pairs, onAgain }: Props) {
   const [next, setNext] = useState<{ mode: Mode; level: number; cleared: boolean } | null>(null)
   useEffect(() => {
     const { attempts } = load()
@@ -37,7 +39,7 @@ export default function Result({ mode, level, score, total, pairs, onAgain }: Pr
   return (
     <main className="flex min-h-dvh flex-col px-4 pb-6 pt-10">
       <h1 className="text-sm font-bold text-sub">
-        {MODE_LABEL[mode]} Lv.{level + 1} {lv.title}
+        {levelName(mode, level)} {lv.title}
       </h1>
       <p className="mt-2 font-num text-7xl font-extrabold">
         {score}
@@ -87,7 +89,7 @@ export default function Result({ mode, level, score, total, pairs, onAgain }: Pr
             replace
             className="block rounded-lg bg-ink py-4 text-center text-lg font-bold text-card"
           >
-            次は {MODE_LABEL[other.mode]} Lv.{other.level + 1}
+            次は {levelName(other.mode, other.level)}
           </Link>
         )}
         <button
@@ -95,7 +97,7 @@ export default function Result({ mode, level, score, total, pairs, onAgain }: Pr
           onClick={onAgain}
           className={`w-full rounded-lg py-4 text-lg font-bold ${other ? 'bg-card ring-1 ring-line' : 'bg-ink text-card'}`}
         >
-          もう{total}問
+          {round ? `もう${round}問` : 'もう一度'}
         </button>
         <Link href="/" className="block py-3 text-center font-bold text-sub">
           一覧に戻る

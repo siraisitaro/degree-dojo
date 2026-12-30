@@ -49,7 +49,7 @@ export default function Stairs({ mode, pool, seventh, marks = {}, active, disabl
               aria-label={label(item)}
               className={`flex h-12 items-center justify-center gap-1 rounded-md font-num text-2xl font-extrabold ${look(item)}`}
             >
-              {itemText(mode, item)}
+              {itemText(mode, item, seventh)}
               {badge(item)}
             </button>
           ))}

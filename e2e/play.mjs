@@ -173,8 +173,8 @@ async function flow() {
   await page.waitForFunction(() => window.__log.length >= 12)
   const fourth = listen((await log()).slice(4), 'chord', 1)
   await page.getByRole('button', { name: fourth.answers[0], exact: true }).click()
-  await page.getByRole('link', { name: 'やめる' }).click()
-  await page.getByRole('heading', { name: 'ディグリー道場' }).waitFor()
+  await page.getByRole('button', { name: '終える' }).click()
+  await page.getByRole('button', { name: 'もう10問' }).waitFor()
   await page.waitForTimeout(1600)
   assert.equal((await log()).length, 0, '抜けたのに鳴った')
   assert.deepEqual(errors, [])
@@ -182,11 +182,74 @@ async function flow() {
   return 'おまかせ・自動送り・短い基準・低音だけ・聴き比べ'
 }
 
+/** 出題の設定: ずっと + 選んだキーだけ + 選んだ番号だけ。10問でキーが変わり、途中で終えても結果が出る */
+async function custom({ mode, items, extra, questions, ...opts }) {
+  const { page, context, errors } = await open('/', { ...opts, storage: settings({ keyMode: 'session', lastMode: mode }) })
+  const tap = (name) => page.getByRole('button', { name, exact: true }).click()
+  await page.getByText('10問、キー全部、速い').click()
+  await tap('ずっと')
+  await tap('自分で選ぶ')
+  await tap('D')
+  await tap('G')
+  await tap('C')
+  await page.getByText('ずっと、キーD・G、速い').waitFor()
+  await shot(page, `settings-${opts.width ?? 360}`)
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+  assert.ok(over <= 0, `設定が横に ${over}px はみ出す`)
+
+  const range = page.getByRole('group', { name: '出る番号' })
+  for (const b of await range.getByRole('button', { pressed: true }).all().then((x) => x.reverse())) await b.click()
+  await page.getByText('つ以上選ぶと始められます').waitFor()
+  for (const i of items) await range.getByRole('button', { name: i, exact: true }).click()
+  if (extra) await page.getByText('7thの響きにする').click()
+  await page.reload() // 選んだものは残る
+  await page.getByText('ずっと、キーD・G、速い').waitFor()
+  const start = page.getByRole('link', { name: `この${items.length}つで練習` })
+  await start.scrollIntoViewIfNeeded()
+  await shot(page, `custom-${mode}`)
+  await start.click()
+
+  const size = mode === 'prog' ? 4 : 1
+  const keys = []
+  const heard = new Set()
+  for (let n = 1; n <= questions; n++) {
+    await page.getByLabel(`${n}問目`, { exact: true }).waitFor()
+    const cue = n % 10 === 1 ? 4 : 1 // キーが変わった問題だけ 1→4→5→1 が鳴る
+    const voices = extra ? 5 : 4
+    await page.waitForFunction((k) => window.__log.length >= k, cue * 4 + size * voices)
+    const { key, answers } = listen(await page.evaluate(() => window.__log.splice(0)), mode, cue)
+    keys.push(key)
+    assert.equal(answers.length, size)
+    for (const a of answers) {
+      heard.add(a.replace(/△7$|\(7\)$/, '').replace(/m7$/, 'm'))
+      await page.getByRole('button', { name: a, exact: true }).click()
+    }
+    if (size === 4) await tap('答え合わせ')
+    assert.match(await page.locator('section p').first().textContent(), /○/)
+    await page.evaluate(() => (window.__log.length = 0))
+    if (n === questions) await tap('終える')
+    else await tap('次の問題')
+  }
+  assert.ok([...heard].every((h) => items.includes(h)), `選んでいない番号が出た: ${[...heard]}`)
+  assert.ok(keys.every((k) => k === 2 || k === 7), `選んでいないキーが出た: ${keys}`)
+  assert.ok(keys.every((k, i) => i === 0 || (k !== keys[i - 1]) === (i % 10 === 0)), `キーの変わり目が違う: ${keys}`)
+  await page.getByText(`/${questions}`, { exact: true }).waitFor()
+  assert.equal(await page.getByText('卒業です').count(), 0)
+  await shot(page, `custom-result-${mode}`)
+  await tap('もう一度')
+  await page.getByLabel('1問目', { exact: true }).waitFor()
+  await page.getByRole('link', { name: 'やめる' }).click()
+  await page.getByText('ずっと、キーD・G、速い').waitFor()
+  assert.deepEqual(errors, [])
+  await context.close()
+  return `自分で選ぶ ${mode}: ${questions}問、選んだ番号(${[...heard].join(' ')})とキーだけ・終える・もう一度`
+}
+
 const midiOf = (f) => Math.round(69 + 12 * Math.log2(f / 440))
 
 /** 流し: 演奏に合わせて、光った小節の番号をその場で押す */
 async function flowRound(level, bpm, questions, opts = {}) {
-  const { page, context, errors } = await open('/', { ...opts, storage: settings({ lastMode: 'flow' }) })
+  const { page, context, errors } = await open('/', { ...opts, storage: settings({ lastMode: 'flow', count: 5 }) })
   await page.locator(`a[href*="mode=flow&level=${level}"]`).click()
   const bar = 240 / (bpm / 0.72)
   for (let n = 1; n <= questions; n++) {
@@ -314,9 +377,10 @@ async function make(opts) {
 
 /** 前の版の保存データ（新しい種類の記録がない）でも開ける */
 async function oldData() {
-  const old = { attempts: [{ t: Date.now(), mode: 'chord', level: 0, a: '1', g: '4' }], settings: { keyMode: 'session', tempo: 'normal', autoNext: true, lastMode: 'prog', lastLevel: { note: 1, chord: 2, prog: 1 } } }
+  const old = { attempts: [{ t: Date.now(), mode: 'chord', level: 0, a: '1', g: '4' }], settings: { keyMode: 'fixed', tempo: 'normal', autoNext: true, lastMode: 'prog', lastLevel: { note: 1, chord: 2, prog: 1 } } }
   const { page, context, errors } = await open('/', { storage: old })
   await page.getByText('今日 1問').waitFor()
+  await page.getByText('10問、キーC、ふつう').waitFor() // 前の版の「いつもC」
   await page.getByRole('button', { name: '流し' }).click()
   await page.getByText('4つで、ゆっくり').waitFor()
   await page.getByRole('link', { name: '成績', exact: true }).click()
@@ -397,6 +461,8 @@ const jobs = [
   () => keyRound(1, { width: 320 }),
   () => make({ width: 360 }),
   () => make({ width: 320, scheme: 'dark' }),
+  () => custom({ mode: 'chord', items: ['1', '6m', '4m'], questions: 12 }),
+  () => custom({ mode: 'prog', items: ['1', '3m', '6m'], extra: true, questions: 3, width: 320, scheme: 'dark' }),
   oldData,
   flow,
   pages,
