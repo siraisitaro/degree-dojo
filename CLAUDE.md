@@ -37,3 +37,14 @@ npm run e2e        # 上のビルド後。要 playwright。鳴った周波数か
 ```
 
 main への push で GitHub Actions が `gh-pages` ブランチへ配信する。
+
+## Android アプリ（`android/`）
+公開サイトを全画面で開くだけの TWA。画面や機能を直しても APK の作り直しは不要。
+
+- 全画面になる条件: `https://siraisitaro.github.io/.well-known/assetlinks.json`（`siraisitaro.github.io` リポジトリ）に、署名鍵の SHA-256 が載っていること。載っていなければ上にアドレスバーが出る
+- 署名鍵はこのリポジトリに入れない（公開のため）。鍵は作者が保管。失くしたら新しい鍵で作り直し、assetlinks.json の指紋を差し替えて入れ直す。成績はブラウザ側にあるので消えない
+
+```bash
+cd android
+ANDROID_HOME=... KEYSTORE_FILE=/path/degree-dojo.jks KEYSTORE_PASSWORD=... gradle :app:assembleRelease
+```
